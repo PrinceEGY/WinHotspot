@@ -95,4 +95,4 @@ WinHotspot targets Windows build 19041 or later and requires a compatible Wi-Fi 
 
 **Preview.** Run `./verify.ps1` with PowerShell 7.3+, the .NET 10 SDK and Python 3.9+ to build, test, pack and check the examples without changing network settings. Use `-Python PATH` to select an interpreter. Two-phone isolation, actual slot recovery and cross-adapter behavior still need [hardware validation](docs/validation.md).
 
-[Architecture and contributing](CONTRIBUTING.md) · [Agent integration](AGENTS.md)
+[Architecture and contributing](CONTRIBUTING.md) · [Agent integration](AGENTS.md) · [MIT License](LICENSE)

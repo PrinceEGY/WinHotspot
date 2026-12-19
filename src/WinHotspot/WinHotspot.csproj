@@ -3,7 +3,8 @@
     <TargetFramework>net8.0-windows10.0.26100.0</TargetFramework>
     <IsPackable>true</IsPackable>
     <Authors>WinHotspot contributors</Authors>
-    <Description>Host an offline Wi-Fi Direct legacy access point on Windows with per-client sessions, scheduled disconnects, reactive reconnect cooldowns and software client limits.</Description>
+    <Description>Offline Wi-Fi hotspot for Windows with per-device controls, scheduled disconnects, and reactive blocking.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageTags>Windows;WiFiDirect;WiFi;hotspot;access-point;WinRT;offline;client-management</PackageTags>
     <PackageReadmeFile>nuget.md</PackageReadmeFile>
     <RepositoryType>git</RepositoryType>
@@ -12,6 +13,7 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
   </PropertyGroup>
   <ItemGroup>
+    <None Include="../../LICENSE" Pack="true" PackagePath="/" />
     <None Include="../../docs/nuget.md" Pack="true" PackagePath="/" />
     <InternalsVisibleTo Include="WinHotspot.Tests" />
     <InternalsVisibleTo Include="WinHotspot.Cli" />
