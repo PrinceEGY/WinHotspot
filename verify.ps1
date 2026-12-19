@@ -36,7 +36,9 @@ try {
     dotnet restore examples/Consumer --source ./artifacts/packages @refs --packages $cache --force -p:ImportDirectoryBuildProps=false $target
     dotnet run --project examples/Consumer -c Release --no-restore -p:ImportDirectoryBuildProps=false $target
     & $Python tests/smoke.py
+    & $Python tests/test_client.py
     & $Python examples/session.py
+    if (Get-Command node -ErrorAction SilentlyContinue) { node examples/session.mjs }
     & ./examples/session.ps1
 } finally {
     Pop-Location
