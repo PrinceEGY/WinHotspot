@@ -246,6 +246,7 @@ public class PeerControllerTests
     public async Task ValidateBeforeAccessingWindows()
     {
         Guard.Secret("fixture-123");
+        Assert.Throws<HotspotException>(() => Guard.Ssid("\uD800"));
         Assert.Throws<HotspotException>(() => Guard.Ssid(new string('ع', 17)));
         Assert.Throws<HotspotException>(() => Guard.Secret("test\rtest"));
         Assert.Throws<HotspotException>(() => New(0));
@@ -374,7 +375,16 @@ public class PeerControllerTests
         var p = New();
         await Join(p, "a");
         p.Block(p.Lookup("192.0.2.2"), 60);
-        for (int i = 0; i < 2000; i++) (await Join(p, i.ToString())).Callback!();
+        var idle = await Join(p, "idle");
+        var original = p.Status().Devices.Single(d => d.SessionId.HasValue).DeviceId;
+        idle.Callback!();
+        for (int i = 0; i < 2000; i++)
+        {
+            now++;
+            (await Join(p, i.ToString())).Callback!();
+        }
+        await Join(p, "idle");
+        Assert.Equal(original, p.Status().Devices.Single(d => d.SessionId.HasValue).DeviceId);
         Assert.InRange(p.RetainedCount, 1, 256);
         Assert.Equal(1, (await Join(p, "a")).Closed);
     }

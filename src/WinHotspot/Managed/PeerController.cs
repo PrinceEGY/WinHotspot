@@ -1,13 +1,15 @@
 using System.Net;
+using System.Security.Cryptography;
+using System.Runtime.InteropServices;
 
 namespace WinHotspot;
 
 /// <summary>Owns a set of connections. IDs have meaning only inside this publisher.</summary>
 public sealed class PeerController
 {
-    private sealed class Peer
+    private sealed class Peer(Guid id)
     {
-        internal readonly Guid Id = Guid.NewGuid();
+        internal readonly Guid Id = id;
         internal readonly SemaphoreSlim Requests = new(1);
         internal Guid? Session;
         internal ILink? Link;
@@ -21,6 +23,11 @@ public sealed class PeerController
         internal TaskCompletionSource? Closing;
         internal long LastSeen;
     }
+
+    // Preserve publisher-local device IDs across idle eviction without retaining native IDs forever.
+    private readonly byte[] identityKey = RandomNumberGenerator.GetBytes(32);
+    private Guid DeviceId(string id) =>
+        new(HMACSHA256.HashData(identityKey, MemoryMarshal.AsBytes(id.AsSpan())).AsSpan(0, 16));
 
     private readonly object gate = new();
     private readonly Dictionary<string, Peer> peers = new(StringComparer.Ordinal);
@@ -183,7 +190,7 @@ public sealed class PeerController
             if (!peers.TryGetValue(id, out peer!))
             {
                 TrimHistory(clock());
-                peers.Add(id, peer = new());
+                peers.Add(id, peer = new(DeviceId(id)));
             }
             if (peer.Pending >= 16) { Error(); return; }
             peer.LastSeen = clock();

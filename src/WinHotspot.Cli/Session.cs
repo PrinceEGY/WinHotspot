@@ -38,7 +38,9 @@ internal sealed class Session(bool simulated, Stream? input = null)
                 {
                     if (frame.Kind == LineReadKind.TooLong)
                         throw Invalid($"Request exceeds {MaxRequestBytes} bytes.");
-                    var request = ParseRequest(frame.Bytes.Span);
+                    JsonElement request;
+                    try { request = ParseRequest(frame.Bytes.Span); }
+                    finally { frame.Bytes.Span.Clear(); }
                     var op = Validate(request, simulated);
                     if (op == "stop")
                     {
@@ -191,7 +193,7 @@ internal sealed class Session(bool simulated, Stream? input = null)
     }
 
     private enum LineReadKind { Eof, Line, TooLong }
-    private readonly record struct LineRead(LineReadKind Kind, ReadOnlyMemory<byte> Bytes = default);
+    private readonly record struct LineRead(LineReadKind Kind, Memory<byte> Bytes = default);
 
     private sealed class LineReader(Stream stream, int maxBytes)
     {
@@ -211,7 +213,8 @@ internal sealed class Session(bool simulated, Stream? input = null)
                     count = await stream.ReadAsync(buffer, token).ConfigureAwait(false);
                     if (count == 0) return Finish(length, eof: true);
                 }
-                var b = buffer[offset++];
+                var b = buffer[offset];
+                buffer[offset++] = 0;
                 if (b == '\n') return Finish(length, eof: false);
                 // Saturate at one byte past capacity, draining the remainder without retaining it.
                 if (length < line.Length) line[length++] = b;
@@ -219,15 +222,21 @@ internal sealed class Session(bool simulated, Stream? input = null)
             }
         }
 
+        private LineRead Oversized()
+        {
+            Array.Clear(line);
+            return new(LineReadKind.TooLong);
+        }
+
         private LineRead Finish(int length, bool eof)
         {
             bool initial = first;
             first = false;
-            if (length > line.Length) return new(LineReadKind.TooLong);
+            if (length > line.Length) return Oversized();
             int start = initial && line.AsSpan(0, length).StartsWith(Encoding.UTF8.Preamble) ? 3 : 0;
             if (eof && length == start) return new(LineReadKind.Eof);
             if (!eof && length > start && line[length - 1] == '\r') length--;
-            return length - start > maxBytes ? new(LineReadKind.TooLong)
+            return length - start > maxBytes ? Oversized()
                 : new(LineReadKind.Line, line.AsMemory(start, length - start));
         }
     }
