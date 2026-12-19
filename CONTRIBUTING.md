@@ -31,6 +31,8 @@ Keep radio and policy decisions in the library. The CLI calls the same API as ot
 
 Keep C# XML summaries, the CLI command catalog, the [v1 protocol](docs/protocol.md) and examples aligned. Preserve existing wire names, field types and error codes for v1. Test old callers before introducing incompatible changes.
 
+The [embedded catalog](src/WinHotspot.Cli/contract.json) supplies request keys to validation, help and discovery. Append `?` to optional request keys. Register new response types in [WireJson](src/WinHotspot.Cli/CliOutput.cs) and exercise them through the published CLI. Reflection-based JSON serialization is disabled.
+
 When changing the package version in [Directory.Build.props](Directory.Build.props), update the exact package reference in [the independent consumer](examples/Consumer/Consumer.csproj). Keep NuGet documentation in [the package quickstart](docs/nuget.md). The CLI, test scripts and repository instructions stay out of the library package. Generated artifacts belong under `artifacts/`.
 
 ## Release preparation

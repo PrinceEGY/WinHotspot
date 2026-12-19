@@ -46,8 +46,7 @@ internal sealed class Session(bool simulated, Stream? input = null)
                     {
                         stopping = true;
                         await Stop();
-                        Reply(new { state = "closed", connectionErrors = controller?.ConnectionErrors ?? 0,
-                            closeErrors = controller?.CloseErrors ?? 0 });
+                        Reply(new StopResult("closed", controller?.ConnectionErrors ?? 0, controller?.CloseErrors ?? 0));
                         return;
                     }
                     Reply(await Execute(request, op, token));
@@ -85,7 +84,7 @@ internal sealed class Session(bool simulated, Stream? input = null)
         _ = StrictUtf8.GetCharCount(bytes);
         try
         {
-            var request = JsonSerializer.Deserialize<JsonElement>(bytes, Json);
+            var request = JsonSerializer.Deserialize(bytes, Json.JsonElement);
             ValidateStrings(request);
             return request;
         }
@@ -155,7 +154,7 @@ internal sealed class Session(bool simulated, Stream? input = null)
         var peers = controller ?? throw new HotspotException("closed", "Start the session first.");
         switch (op)
         {
-            case "lookup": return new { sessionId = peers.Lookup(Str("address")) };
+            case "lookup": return new LookupResult(peers.Lookup(Str("address")));
             case "policy": peers.SetLimit(Limit()); break;
             case "disconnect": peers.Disconnect(Id("sessionId")); break;
             case "block": peers.Block(Id("sessionId"), Number("seconds")); break;

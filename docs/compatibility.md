@@ -13,6 +13,10 @@ The runtime floor is Windows build 19041. It is a project target, not a support 
 
 A historical single-phone Intel AC 3165 experiment motivated acquiring and closing blocked retries. It provides no two-phone, physical capacity or contemporary driver guarantee. Record new evidence using the [manual checklist](validation.md).
 
+## CLI deployment
+
+Release archives use untrimmed builds. The CLI uses source-generated JSON metadata and embeds the v1 command catalog. An experimental trimmed x64 build passed offline discovery and simulation, but the linker reported IL2104 for both Microsoft.Windows.SDK.NET and WinRT.Runtime. The simulator bypasses these native calls. Keep trimming disabled until the warnings are resolved and the published executable passes Windows hardware checks. Native AOT has not been validated.
+
 ## Operational limits
 
 The software limit counts admitted handles. Pending requests are bounded to 16 per identity and 256 per owner. Excess callbacks increment connectionErrors and can be untracked at the radio level. During a cooldown an acquisition already in progress remains rejected after natural expiry. Explicit unblock lifts that rejection. Queued requests from an old cooldown do not initiate new acquisitions once eligible again.
