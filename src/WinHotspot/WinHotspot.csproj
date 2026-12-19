@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows10.0.26100.0</TargetFramework>
+    <IsPackable>true</IsPackable>
+    <Authors>WinHotspot contributors</Authors>
+    <Description>Host an offline Wi-Fi Direct legacy access point on Windows with per-client sessions, scheduled disconnects, reactive reconnect cooldowns and software client limits.</Description>
+    <PackageTags>Windows;WiFiDirect;WiFi;hotspot;access-point;WinRT;offline;client-management</PackageTags>
+    <PackageReadmeFile>nuget.md</PackageReadmeFile>
+    <RepositoryType>git</RepositoryType>
+    <RepositoryUrl>https://github.com/PrinceEGY/WinHotspot.git</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/PrinceEGY/WinHotspot</PackageProjectUrl>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../../docs/nuget.md" Pack="true" PackagePath="/" />
+    <InternalsVisibleTo Include="WinHotspot.Tests" />
+    <InternalsVisibleTo Include="WinHotspot.Cli" />
+  </ItemGroup>
+</Project>

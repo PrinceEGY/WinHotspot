@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/WinHotspot.Cli/WinHotspot.Cli.csproj" />
+    <Project Path="src/WinHotspot/WinHotspot.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/WinHotspot.Tests/WinHotspot.Tests.csproj" />
+  </Folder>
+</Solution>

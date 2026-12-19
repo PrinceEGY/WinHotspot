@@ -1,0 +1,26 @@
+namespace WinHotspot;
+
+/// <summary>Publisher API presence and best-effort conflict checks. Null means unknown.
+/// Absence of visible conflicts does not establish adapter support or capacity.</summary>
+public sealed record ManagedCapabilities(string WindowsVersion, bool ManagedPublisherApi,
+    bool? TetheringActive, bool? DirectInterfaceActive)
+{
+    internal void CheckStartup()
+    {
+        if (!ManagedPublisherApi)
+            throw new HotspotException("unsupported", "Wi-Fi Direct publisher API unavailable.");
+        if (TetheringActive == true)
+            throw new HotspotException("busy", "Turn off Windows Mobile Hotspot before starting Wi-Fi Direct.");
+        if (DirectInterfaceActive == true)
+            throw new HotspotException("busy", "An active Wi-Fi Direct interface already has an IPv4 address.");
+    }
+}
+
+/// <summary>A device in this publisher. SessionId changes on reconnect and is null while offline.
+/// RetryCloses counts attempts to close blocked retries, not verified disconnections.</summary>
+public sealed record ManagedClient(Guid DeviceId, Guid? SessionId, string? Address,
+    int GraceSeconds, int BlockSeconds, int RetryCloses);
+/// <summary>ClientCount counts admitted handles. Devices also includes offline devices with pending policies.
+/// A null limit means automatic admission. HostAddress may be unknown until DHCP completes.</summary>
+public sealed record ManagedStatus(string State, int? Limit, int ClientCount,
+    IReadOnlyList<ManagedClient> Devices, int ConnectionErrors, int CloseErrors, string? HostAddress);

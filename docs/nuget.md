@@ -1,0 +1,44 @@
+# WinHotspot for .NET
+
+WinHotspot provides an application-owned offline Wi-Fi Direct access point for ordinary Wi-Fi clients. The package contains the C# library and XML documentation. The standalone CLI is distributed separately.
+
+## Reference the library
+
+Use a Windows target such as `net8.0-windows10.0.26100.0` or `net10.0-windows10.0.26100.0`. For compatibility down to Windows build 19041, set the runtime floor separately from the compile-time Windows SDK.
+
+```xml
+<PropertyGroup>
+  <TargetFramework>net8.0-windows10.0.26100.0</TargetFramework>
+  <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+</PropertyGroup>
+```
+
+For a local build, run `dotnet pack src/WinHotspot -c Release -o artifacts/packages` from the repository root. Add that folder as a NuGet source and select the local prerelease of `WinHotspot` in your consuming project.
+
+## Check for conflicts
+
+`ManagedHotspot.Discover()` reads publisher API availability and known conflicts. A null conflict flag means the check was inconclusive. The library never starts, stops or reconfigures Windows tethering.
+
+## Offline Wi-Fi Direct
+
+This example starts a **live** publisher. Supply the passphrase from private input. The cancellation token controls the whole lifetime. The completion reason also reports an unexpected stop.
+
+```csharp
+using WinHotspot;
+
+static async Task<string> HostAsync(string secret, CancellationToken stop)
+{
+    await using var owner = await ManagedHotspot.StartAsync("OfflineDemo", secret, 2, stop);
+    while (await Task.WhenAny(owner.Completion, Task.Delay(1000)) != owner.Completion)
+        Console.WriteLine(owner.Clients.Status().ClientCount);
+    return await owner.Completion;
+}
+```
+
+Capture `owner.Clients.Lookup(remoteAddress)` while the connection is current. Use its ID with `Disconnect`, `Block` or `Schedule`. An IP can be reassigned. A block closes handles reactively and cannot prevent association, guarantee capacity or replace application authentication. The software limit only controls admission of new handles. Turn off Windows Mobile Hotspot before starting a publisher.
+
+Catch `HotspotException` for validation and policy failures. Inspect `Code` programmatically. Handle cancellation, timeouts and Windows exceptions separately.
+
+## Windows permissions
+
+For capability-restricted packaged hosts, declare `<DeviceCapability Name="proximity"/>` for [Wi-Fi Direct](https://learn.microsoft.com/en-us/uwp/api/windows.devices.wifidirect) in the package manifest as needed. The optional read-only [tethering conflict check](https://learn.microsoft.com/en-us/uwp/api/windows.networking.networkoperators.networkoperatortetheringmanager.createfromconnectionprofile) may be unavailable without `wiFiControl`. [AppContainer and full-trust requirements differ](https://learn.microsoft.com/en-us/windows/uwp/packaging/app-capability-declarations). The library cannot grant its host permissions. API presence cannot predict driver support or policy restrictions. Validate the intended deployment on the target hardware.

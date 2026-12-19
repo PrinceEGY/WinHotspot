@@ -1,0 +1,98 @@
+# WinHotspot
+
+**Host an offline Wi-Fi network on Windows and manage each phone’s connection from your app.** WinHotspot uses Wi-Fi Direct legacy mode so ordinary phones can join with an SSID and passphrase. Use the C# library or run the standalone CLI from Python, PowerShell or any language with subprocess support.
+
+WinHotspot is for local workflows where devices take turns. A kiosk, for example, can accept an upload, give the phone five seconds to display a confirmation, then release its connection and apply a 30-second reconnect cooldown. Your app chooses the policy. WinHotspot tracks the connection, handles retries and runs the timers.
+
+## What WinHotspot adds to native Wi-Fi Direct
+
+**WinHotspot** uses the native Windows APIs to [host an offline network](https://learn.microsoft.com/en-us/uwp/api/windows.devices.wifidirect.wifidirectlegacysettings?view=winrt-26100) and [close individual connections](https://learn.microsoft.com/en-us/uwp/api/windows.devices.wifidirect.wifidirectdevice?view=winrt-26100). It handles session tracking, timers and client limits for you. Choose [Windows Mobile Hotspot](https://learn.microsoft.com/en-us/uwp/api/windows.networking.networkoperators.networkoperatortetheringmanager?view=winrt-26100) if you need Internet sharing.
+
+| Feature | **WinHotspot (ours)** | Native Wi-Fi Direct API | Windows Mobile Hotspot API |
+|---|:---:|:---:|:---:|
+| Host an offline hotspot with an SSID and passphrase | ✅ | ✅ | ❌ |
+| Disconnect one phone while keeping the hotspot running | ✅ | ✅ | ❌ |
+| List connected clients | ✅ | ❌ | ✅ |
+| Look up a unique session ID by IP address | ✅ | ❌ | ❌ |
+| Schedule a disconnect after a grace period | ✅ | ❌ | ❌ |
+| Apply a temporary reconnect cooldown | ✅ | ❌ | ❌ |
+| Change the software client limit while running | ✅ | ❌ | ❌ |
+| Control the hotspot from scripts using a JSON CLI | ✅ | ❌ | ❌ |
+| Share an Internet connection | ❌ | ❌ | ✅ |
+
+✅ Built in · ❌ Not built in
+
+## What “block” actually does
+
+**A block is a reactive cooldown. A phone can still associate.** WinHotspot closes the current device handle. During the cooldown it acquires and closes handles for retries from the same Windows device identity. Simply ignoring a request proved insufficient in the original single-phone experiment.
+
+- A retry can briefly consume a hardware slot. A successful command or a higher `retryCloses` count cannot confirm that the phone disconnected or that another phone can join.
+- A changed device identity can bypass the cooldown. All policies expire when the publisher stops. Enforce authentication and access control in your application.
+- A positive `limit` caps newly admitted handles. Lowering it leaves current connections alone. Automatic (`null`) removes the software cap. Physical capacity remains unknown.
+- Each connection gets a new `sessionId`. A `deviceId` is scoped to one publisher and follows the Windows device identity. Capture the session ID while handling a request. Never target a later connection by reusing the old IP.
+
+## Try it without touching the radio
+
+From the repository root on Windows, use the .NET 10 SDK to build a self-contained x64 CLI. If you already have the executable, set `$cli` to its path and skip the build.
+
+```powershell
+dotnet publish src/WinHotspot.Cli -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -o artifacts/win-x64
+$cli = './artifacts/win-x64/WinHotspot.Cli.exe'
+& $cli help
+& $cli describe
+```
+
+This PowerShell example simulates two phones competing for one slot. The passphrase is a test fixture. Simulation never starts a publisher.
+
+```powershell
+@(
+    '{"v":1,"op":"start","ssid":"Demo","passphrase":"fixture-only","limit":1}'
+    '{"v":1,"op":"join","device":"A","address":"192.0.2.2"}'
+    '{"v":1,"op":"join","device":"B","address":"192.0.2.3"}'
+    '{"v":1,"op":"leave","device":"A"}'
+    '{"v":1,"op":"join","device":"B","address":"192.0.2.3"}'
+    '{"v":1,"op":"stop"}'
+) | & $cli session --simulate
+```
+
+Read `data.clientCount` and `data.devices` after each request. B's first attempt leaves A connected. Once A leaves, B's next attempt succeeds. Each response describes the controller's state.
+
+## Use it in an application
+
+### C# and .NET
+
+Reference [the library project](src/WinHotspot/WinHotspot.csproj) or build a local NuGet package with `dotnet pack src/WinHotspot -c Release -o artifacts/packages`. Target `net8.0-windows10.0.26100.0` or a compatible later .NET version. See the [package quickstart](docs/nuget.md) and [sample consumer](examples/Consumer/Program.cs).
+
+In a live managed session, pass the existing owner to application code. This schedules the kiosk policy above. A missing or ambiguous address and a stale session raise `HotspotException`. Skip the operation on failure. Resolving the IP again later could identify another phone.
+
+```csharp
+using WinHotspot;
+
+static async Task HandleUploadAsync(ManagedHotspot owner, string remoteAddress, Func<Task> saveUpload)
+{
+    Guid session = owner.Clients.Lookup(remoteAddress);
+    await saveUpload();
+    owner.Clients.Schedule(session, graceSeconds: 5, blockSeconds: 30);
+}
+```
+
+### Python, PowerShell and other subprocess hosts
+
+Use the standalone EXE. The [Python example](examples/session.py) uses only the standard library. Both examples default to simulation.
+
+```powershell
+python examples/session.py
+./examples/session.ps1
+```
+
+Launch one `session` process. Send `start` over private stdin, flush each JSON line and read one reply. Keep stdin open while hosting. Send `status` through the same pipe. Sending `stop` or closing stdin ends the AP. Keep passphrases out of command arguments and request logs.
+
+See the [v1 protocol](docs/protocol.md) for fields, error codes and migration. `describe` works offline. `capabilities --json` reads the real machine for publisher API presence and potential conflicts.
+
+## Windows requirements and testing
+
+WinHotspot targets Windows build 19041 or later and requires a compatible Wi-Fi Direct adapter and driver. See [host permissions](docs/nuget.md). Windows gives Mobile Hotspot priority. Turn it off before hosting. WinHotspot checks for visible conflicts and never changes Windows tethering settings.
+
+**Preview.** Run `./verify.ps1` with PowerShell 7.3+, the .NET 10 SDK and Python 3.9+ to build, test, pack and check the examples without changing network settings. Use `-Python PATH` to select an interpreter. Two-phone isolation, actual slot recovery and cross-adapter behavior still need [hardware validation](docs/validation.md).
+
+[Architecture and contributing](CONTRIBUTING.md) · [Agent integration](AGENTS.md)
