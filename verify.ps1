@@ -5,7 +5,7 @@ $PSNativeCommandUseErrorActionPreference = $true
 Push-Location $PSScriptRoot
 try {
     dotnet build -c Release -warnaserror
-    dotnet test -c Release --no-build
+    dotnet test -c Release --no-build --blame-hang-timeout 60s
     dotnet pack src/WinHotspot -c Release --no-build -o artifacts/packages
     dotnet publish src/WinHotspot.Cli -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -o artifacts/win-x64
 
@@ -32,6 +32,9 @@ try {
         throw 'Sample restored a different package. Check the version in examples/Consumer.'
     }
     dotnet run --project examples/Consumer -c Release --no-restore -p:ImportDirectoryBuildProps=false
+    $target = '-p:ConsumerTarget=net10.0-windows10.0.26100.0'
+    dotnet restore examples/Consumer --source ./artifacts/packages @refs --packages $cache --force -p:ImportDirectoryBuildProps=false $target
+    dotnet run --project examples/Consumer -c Release --no-restore -p:ImportDirectoryBuildProps=false $target
     & $Python tests/smoke.py
     & $Python examples/session.py
     & ./examples/session.ps1

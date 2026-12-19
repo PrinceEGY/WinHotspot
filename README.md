@@ -61,7 +61,7 @@ Read `data.clientCount` and `data.devices` after each request. B's first attempt
 
 ### C# and .NET
 
-Reference [the library project](src/WinHotspot/WinHotspot.csproj) or build a local NuGet package with `dotnet pack src/WinHotspot -c Release -o artifacts/packages`. Target `net8.0-windows10.0.26100.0` or a compatible later .NET version. See the [package quickstart](docs/nuget.md) and [sample consumer](examples/Consumer/Program.cs).
+Reference [the library project](src/WinHotspot/WinHotspot.csproj) or build a local NuGet package with `dotnet pack src/WinHotspot -c Release -o artifacts/packages`. Target `net8.0-windows10.0.19041.0` or a compatible later .NET version. See the [package quickstart](docs/nuget.md) and [sample consumer](examples/Consumer/Program.cs).
 
 In a live managed session, pass the existing owner to application code. This schedules the kiosk policy above. A missing or ambiguous address and a stale session raise `HotspotException`. Skip the operation on failure. Resolving the IP again later could identify another phone.
 

@@ -1,7 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net8.0-windows10.0.26100.0</TargetFramework>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
     <IsPackable>true</IsPackable>
+    <EnablePackageValidation>true</EnablePackageValidation>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <Authors>WinHotspot contributors</Authors>
     <Description>Offline Wi-Fi hotspot for Windows with per-device controls, scheduled disconnects, and reactive blocking.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>

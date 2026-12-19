@@ -4,11 +4,11 @@ WinHotspot provides an application-owned offline Wi-Fi Direct access point for o
 
 ## Reference the library
 
-Use a Windows target such as `net8.0-windows10.0.26100.0` or `net10.0-windows10.0.26100.0`. For compatibility down to Windows build 19041, set the runtime floor separately from the compile-time Windows SDK.
+Use a Windows target such as `net8.0-windows10.0.19041.0` or `net10.0-windows10.0.26100.0`. For compatibility down to Windows build 19041, set the runtime floor separately from the compile-time Windows SDK.
 
 ```xml
 <PropertyGroup>
-  <TargetFramework>net8.0-windows10.0.26100.0</TargetFramework>
+  <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
   <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
 </PropertyGroup>
 ```
