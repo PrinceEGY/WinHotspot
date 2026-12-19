@@ -6,7 +6,14 @@ public class PeerControllerTests
     {
         public bool Connected { get; set; } = true;
         public string? Address { get; set; } = address;
-        public (string?, string?) ReadEndpoints() => (Address, null);
+        public Action? Reading;
+        public string? Local;
+        public (string?, string?) ReadEndpoints()
+        {
+            var captured = Address;
+            Reading?.Invoke();
+            return (captured, Local);
+        }
         public Action? Callback;
         public int Closed;
         public bool FailClose;
@@ -261,5 +268,48 @@ public class PeerControllerTests
         using (Guard.Acquire())
             Assert.Equal("busy", Assert.Throws<HotspotException>(() => Guard.Acquire()).Code);
         using var next = Guard.Acquire();
+    }
+
+    [Fact]
+    public async Task ConcurrentStatusCannotRevertALookup()
+    {
+        var p = New();
+        var a = await Join(p, "a");
+        var b = await Join(p, "b", "192.0.2.3");
+        using var paused = new ManualResetEventSlim();
+        using var resume = new ManualResetEventSlim();
+        a.Reading = () =>
+        {
+            a.Reading = null;
+            paused.Set();
+            resume.Wait(TimeSpan.FromSeconds(5));
+        };
+        var old = Task.Run(p.Status);
+        Assert.True(paused.Wait(TimeSpan.FromSeconds(5)));
+        a.Address = "192.0.2.4";
+        b.Address = null;
+        b.Reading = () => { b.Reading = null; resume.Set(); old.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult(); };
+        Assert.Equal("no_unique_client", Assert.Throws<HotspotException>(() => p.Lookup("192.0.2.2")).Code);
+        await old;
+    }
+
+    [Fact]
+    public async Task LookupValidatesAddressAndRechecksCandidate()
+    {
+        var p = New();
+        var a = await Join(p, "a", "192.0.2.8");
+        Assert.Equal(p.Lookup(a.Address!), p.Lookup("::ffff:192.0.2.8"));
+        foreach (var bad in new[] { "192.0.2.010", "192.0.520", "0xc0000208", "::1" })
+            Assert.Equal("invalid_argument", Assert.Throws<HotspotException>(() => p.Lookup(bad)).Code);
+        a.Local = "192.0.2.1";
+        Assert.Equal(a.Local, p.Status().HostAddress);
+        a.Reading = () => a.Address = "192.0.2.9";
+        Assert.Throws<HotspotException>(() => p.Lookup("192.0.2.8"));
+        a.Connected = false;
+        Assert.Throws<HotspotException>(() => p.Lookup("192.0.2.9"));
+        a.Callback!();
+        Assert.Null(p.Status().HostAddress);
+        Assert.Null(DirectLink.IPv4("169.254.4.5"));
+        Assert.Null(DirectLink.IPv4("fe80::1"));
     }
 }

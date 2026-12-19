@@ -11,7 +11,6 @@ public sealed class PeerController
         internal readonly SemaphoreSlim Requests = new(1);
         internal Guid? Session;
         internal ILink? Link;
-        internal string? Address;
         internal long? ReleaseAt;
         internal int Duration;
         internal long BlockUntil;
@@ -26,7 +25,7 @@ public sealed class PeerController
     private int? limit;
     private bool stopped;
     private int errors, closeErrors;
-    private string? host;
+    private long membership;
 
     internal PeerController(int? limit, Func<long> clock, Func<string?>? hostHint = null)
     {
@@ -58,12 +57,12 @@ public sealed class PeerController
         catch { Interlocked.Increment(ref closeErrors); }
     }
 
-    private static ILink? Detach(Peer peer)
+    private ILink? Detach(Peer peer)
     {
         var old = peer.Link;
         peer.Link = null;
         peer.Session = null;
-        peer.Address = null;
+        if (old != null) membership++;
         peer.Generation++;
         return old;
     }
@@ -120,15 +119,13 @@ public sealed class PeerController
             var link = owned;
             int left = 0;
             link.Watch(() => { Interlocked.Exchange(ref left, 1); Left(peer, link); });
-            var (address, local) = link.ReadEndpoints();
             if (!link.Connected) return;
             lock (gate)
             {
                 if (Denied() || Volatile.Read(ref left) != 0) return;
                 peer.Link = link;
                 peer.Session = Guid.NewGuid();
-                peer.Address = address;
-                host ??= local;
+                membership++;
                 owned = null;
             }
         }
@@ -154,19 +151,42 @@ public sealed class PeerController
     }
 
     /// <summary>Resolve only a unique active address. Retain the returned session ID for subsequent commands.</summary>
-    public Guid Lookup(string address)
+    public Guid Lookup(string address) => Lookup(ParseAddress(address));
+
+    internal static IPAddress ParseAddress(string address)
     {
-        if (!IPAddress.TryParse(address, out var ip))
-            throw new HotspotException("invalid_argument", "Expected an IP address.");
-        Tick();
-        RefreshAddresses();
-        lock (gate)
+        if (IPAddress.TryParse(address, out var ip))
         {
-            Check();
-            var matches = peers.Values.Where(p => p.Link != null && p.Address == ip.ToString()).ToArray();
-            return matches.Length == 1 ? matches[0].Session!.Value :
-                throw new HotspotException("no_unique_client", "Address is missing or ambiguous.");
+            if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+            if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork &&
+                (address == ip.ToString() || address.Equals($"::ffff:{ip}", StringComparison.OrdinalIgnoreCase)))
+                return ip;
         }
+        throw new HotspotException("invalid_argument", "Expected canonical IPv4 or an IPv4-mapped address.");
+    }
+
+    /// <summary>Resolve a current IPv4 endpoint. Fails closed during membership changes or incomplete DHCP.</summary>
+    public Guid Lookup(IPAddress address)
+    {
+        ArgumentNullException.ThrowIfNull(address);
+        var target = ParseAddress(address.ToString()).ToString();
+        Tick();
+        var snapshot = Observe();
+        var matches = snapshot.Endpoints.Where(e => e.Address == target).ToArray();
+        if (matches.Length == 1 && snapshot.Endpoints.All(e => e.Address != null))
+        {
+            var match = matches[0];
+            if (Read(match.Link).Address == target)
+            {
+                lock (gate)
+                {
+                    Check();
+                    if (membership == snapshot.Version) return match.Session;
+                }
+            }
+        }
+        lock (gate) Check();
+        throw new HotspotException("no_unique_client", "Address is missing, changing or ambiguous.");
     }
 
     /// <summary>Disconnect immediately and cancel any scheduled release.</summary>
@@ -241,39 +261,56 @@ public sealed class PeerController
         foreach (var link in expired) Close(link);
     }
 
-    // DHCP can complete after the connection event. Query outside the lock, then verify ownership.
-    private void RefreshAddresses()
+    // Observations belong to one caller. A slow read can never publish an old address into another lookup.
+    private readonly record struct Endpoint(Guid Session, ILink Link, string? Address, string? Local);
+
+    private static (string? Address, string? Local) Read(ILink link)
     {
-        (Peer Peer, ILink Link)[] current;
-        lock (gate)
-            current = peers.Values.Where(p => p.Link != null).Select(p => (p, p.Link!)).ToArray();
-        foreach (var (peer, link) in current)
+        try
         {
-            var (address, local) = link.ReadEndpoints();
-            lock (gate)
-            {
-                if (!ReferenceEquals(peer.Link, link)) continue;
-                peer.Address = address;
-                host = local ?? host;
-            }
+            var pair = link.ReadEndpoints();
+            return link.Connected ? pair : default;
         }
+        catch { return default; } // A departure may concurrently dispose the native handle.
+    }
+
+    private (long Version, Endpoint[] Endpoints) Observe()
+    {
+        Endpoint[] current;
+        long version;
+        lock (gate)
+        {
+            version = membership;
+            current = peers.Values.Where(p => p.Link != null)
+                .Select(p => new Endpoint(p.Session!.Value, p.Link!, null, null)).ToArray();
+        }
+        for (int i = 0; i < current.Length; i++)
+        {
+            var pair = Read(current[i].Link);
+            current[i] = current[i] with { Address = pair.Address, Local = pair.Local };
+        }
+        return (version, current);
     }
 
     /// <summary>Refresh addresses and report current connections, pending policies and close errors.</summary>
     public ManagedStatus Status()
     {
         Tick();
-        RefreshAddresses();
-        var hint = Volatile.Read(ref host) == null ? hostHint?.Invoke() : null;
+        var snapshot = Observe();
+        var locals = snapshot.Endpoints.Select(e => e.Local).OfType<string>().Distinct().ToArray();
+        var host = locals is [var local] ? local : null;
+        if (locals.Length == 0 && !Volatile.Read(ref stopped)) host = hostHint?.Invoke();
+        Tick();
         lock (gate)
         {
             var now = clock();
             int Remaining(long? at) => (int)(Math.Max(0, (at ?? 0) - now + 999) / 1000);
             var devices = peers.Values.Where(p => p.Link != null || p.ReleaseAt != null || p.BlockUntil > now)
-                .Select(p => new ManagedClient(p.Id, p.Session, p.Address, Remaining(p.ReleaseAt),
+                .Select(p => new ManagedClient(p.Id, p.Session,
+                    snapshot.Endpoints.FirstOrDefault(e => e.Session == p.Session).Address, Remaining(p.ReleaseAt),
                     Remaining(p.BlockUntil), p.Retries)).ToArray();
             return new(stopped ? "closed" : "running", limit, Count, devices, errors, closeErrors,
-                stopped ? null : host ?? hint);
+                stopped || snapshot.Version != membership ? null : host);
         }
     }
 
