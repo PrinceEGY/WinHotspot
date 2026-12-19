@@ -312,4 +312,68 @@ public class PeerControllerTests
         Assert.Null(DirectLink.IPv4("169.254.4.5"));
         Assert.Null(DirectLink.IPv4("fe80::1"));
     }
+
+    [Fact]
+    public async Task ReconcileBeforeDelayedDeparture()
+    {
+        var p = New();
+        var old = await Join(p, "a");
+        old.Connected = false;
+        var replacement = await Join(p, "a");
+        old.Callback!();
+        Assert.Equal(1, old.Closed);
+        Assert.Equal(0, replacement.Closed);
+        Assert.Equal(1, p.Status().ClientCount);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task QueuedRequestCannotCrossDeadline(int block)
+    {
+        var p = New();
+        var old = await Join(p, "a");
+        p.Schedule(p.Lookup(old.Address!), 1, block);
+        old.Callback!();
+        var source = new TaskCompletionSource<ILink>();
+        var first = p.ConnectAsync("a", () => source.Task);
+        bool acquired = false;
+        var queued = p.ConnectAsync("a", () => { acquired = true; return Task.FromResult<ILink>(new Link(null)); });
+        now = 3000;
+        source.SetResult(new Link(null));
+        await Task.WhenAll(first, queued);
+        Assert.False(acquired);
+        Assert.Empty(p.Status().Devices);
+    }
+
+    [Fact]
+    public async Task ExplicitUnblockSupersedesQueuedRejections()
+    {
+        var p = New();
+        await Join(p, "a");
+        var a = Assert.Single(p.Status().Devices);
+        p.Block(a.SessionId!.Value, 120);
+        var first = new TaskCompletionSource<ILink>();
+        var request = p.ConnectAsync("a", () => first.Task);
+        bool acquired = false;
+        var queued = p.ConnectAsync("a", () => { acquired = true; return Task.FromResult<ILink>(new Link(null)); });
+        p.Unblock(a.DeviceId);
+        var link = new Link(null);
+        first.SetResult(link);
+        await Task.WhenAll(request, queued);
+        Assert.False(acquired);
+        Assert.Equal(0, link.Closed);
+        Assert.Equal(1, p.Status().ClientCount);
+    }
+
+    [Fact]
+    public async Task ChurnPreservesPoliciesAndBoundsIdleHistory()
+    {
+        var p = New();
+        await Join(p, "a");
+        p.Block(p.Lookup("192.0.2.2"), 60);
+        for (int i = 0; i < 2000; i++) (await Join(p, i.ToString())).Callback!();
+        Assert.InRange(p.RetainedCount, 1, 256);
+        Assert.Equal(1, (await Join(p, "a")).Closed);
+    }
 }

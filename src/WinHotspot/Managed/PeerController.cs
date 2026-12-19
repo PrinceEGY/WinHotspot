@@ -16,6 +16,9 @@ public sealed class PeerController
         internal long BlockUntil;
         internal int Retries;
         internal long Generation;
+        internal int Pending;
+        internal TaskCompletionSource? Closing;
+        internal long LastSeen;
     }
 
     private readonly object gate = new();
@@ -26,6 +29,17 @@ public sealed class PeerController
     private bool stopped;
     private int errors, closeErrors;
     private long membership;
+    private int pending;
+    internal int RetainedCount { get { lock (gate) return peers.Count; } }
+
+    // History is only a convenience. Never evict a live policy, close, or queued acquisition.
+    private void TrimHistory(long now)
+    {
+        if (peers.Count < 256) return;
+        var idle = peers.Where(e => e.Value is { Link: null, ReleaseAt: null, Pending: 0, Closing: null }
+            && e.Value.BlockUntil <= now).OrderBy(e => e.Value.LastSeen).ToArray();
+        foreach (var entry in idle.Take(Math.Max(0, idle.Length - 192))) peers.Remove(entry.Key);
+    }
 
     internal PeerController(int? limit, Func<long> clock, Func<string?>? hostHint = null)
     {
@@ -62,9 +76,23 @@ public sealed class PeerController
         var old = peer.Link;
         peer.Link = null;
         peer.Session = null;
-        if (old != null) membership++;
-        peer.Generation++;
+        if (old != null)
+        {
+            membership++;
+            peer.Closing = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            peer.LastSeen = clock();
+        }
         return old;
+    }
+
+    private void CloseDetached(Peer peer, ILink link)
+    {
+        Close(link);
+        lock (gate)
+        {
+            peer.Closing!.TrySetResult();
+            peer.Closing = null;
+        }
     }
 
     private void Left(Peer peer, ILink link)
@@ -74,39 +102,66 @@ public sealed class PeerController
             if (!ReferenceEquals(peer.Link, link)) return;
             Detach(peer);
         }
-        Close(link);
+        CloseDetached(peer, link);
     }
 
     internal async Task ConnectAsync(string id, Func<Task<ILink>> acquire)
     {
         Peer peer;
         long generation;
-        bool reject;
+        bool blockedAtArrival;
         Tick();
         lock (gate)
         {
             if (stopped || string.IsNullOrWhiteSpace(id)) return;
-            if (!peers.TryGetValue(id, out peer!)) peers.Add(id, peer = new());
-            if (peer.Link != null) return;
-            reject = peer.BlockUntil > clock();
+            if (pending >= 256) { Error(); return; }
+            if (!peers.TryGetValue(id, out peer!))
+            {
+                TrimHistory(clock());
+                peers.Add(id, peer = new());
+            }
+            if (peer.Pending >= 16) { Error(); return; }
+            peer.LastSeen = clock();
+            pending++;
+            peer.Pending++;
+            generation = peer.Generation;
+            blockedAtArrival = peer.BlockUntil > clock();
         }
 
-        // Serialize same-device retries. Independent devices may complete in either order.
         await peer.Requests.WaitAsync().ConfigureAwait(false);
         ILink? owned = null;
         try
         {
+            ILink? previous;
+            lock (gate)
+            {
+                if (stopped) return;
+                previous = peer.Link;
+            }
+            if (previous != null)
+            {
+                if (previous.Connected) return;
+                Left(peer, previous);
+            }
+
+            Task? closing;
+            lock (gate) closing = peer.Closing?.Task;
+            if (closing != null) await closing.ConfigureAwait(false);
+            Tick();
+            bool reject;
             lock (gate)
             {
                 if (stopped || peer.Link != null) return;
-                generation = peer.Generation;
+                reject = peer.BlockUntil > clock();
+                // Never start a stale acquisition against a newly eligible connection.
+                if (!reject && (blockedAtArrival || peer.Generation != generation)) return;
             }
 
             owned = await acquire().ConfigureAwait(false);
             Tick();
             bool Denied()
             {
-                if (reject || peer.BlockUntil > clock())
+                if ((reject && peer.BlockUntil != 0) || peer.BlockUntil > clock())
                 {
                     peer.Retries++;
                     return true;
@@ -120,6 +175,7 @@ public sealed class PeerController
             int left = 0;
             link.Watch(() => { Interlocked.Exchange(ref left, 1); Left(peer, link); });
             if (!link.Connected) return;
+            Tick();
             lock (gate)
             {
                 if (Denied() || Volatile.Read(ref left) != 0) return;
@@ -129,11 +185,17 @@ public sealed class PeerController
                 owned = null;
             }
         }
+        catch (OperationCanceledException) when (Volatile.Read(ref stopped)) { }
         catch { Error(); }
         finally
         {
             Close(owned);
             peer.Requests.Release();
+            lock (gate)
+            {
+                peer.Pending--;
+                pending--;
+            }
         }
     }
 
@@ -204,14 +266,16 @@ public sealed class PeerController
     {
         Tick();
         ILink? link;
+        Peer p;
         lock (gate)
         {
-            var p = Session(sessionId);
+            p = Session(sessionId);
+            p.Generation++;
             p.ReleaseAt = null;
             p.BlockUntil = clock() + seconds * 1000L;
             link = Detach(p);
         }
-        Close(link);
+        CloseDetached(p, link!);
     }
 
     /// <summary>Bind a policy to this device through early departure and rejoin. Zero block seconds just disconnects.</summary>
@@ -245,7 +309,7 @@ public sealed class PeerController
 
     internal void Tick()
     {
-        List<ILink> expired = [];
+        List<(Peer, ILink)>? expired = null;
         lock (gate)
         {
             if (stopped) return;
@@ -255,10 +319,11 @@ public sealed class PeerController
                 if (p.ReleaseAt is not long due || due > now) continue;
                 p.ReleaseAt = null;
                 p.BlockUntil = due + p.Duration * 1000L;
-                if (Detach(p) is { } link) expired.Add(link);
+                p.Generation++;
+                if (Detach(p) is { } link) (expired ??= []).Add((p, link));
             }
         }
-        foreach (var link in expired) Close(link);
+        if (expired != null) foreach (var (peer, link) in expired) CloseDetached(peer, link);
     }
 
     // Observations belong to one caller. A slow read can never publish an old address into another lookup.
@@ -316,13 +381,13 @@ public sealed class PeerController
 
     internal void Stop()
     {
-        ILink?[] links;
+        (Peer, ILink)[] links;
         lock (gate)
         {
             stopped = true;
-            links = peers.Values.Select(Detach).ToArray();
+            links = peers.Values.Where(p => p.Link != null).Select(p => (p, Detach(p)!)).ToArray();
             peers.Clear();
         }
-        foreach (var link in links) Close(link);
+        foreach (var (peer, link) in links) CloseDetached(peer, link);
     }
 }
