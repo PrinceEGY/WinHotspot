@@ -10,3 +10,13 @@ These are opt-in live tests. They can disconnect clients and change Windows sett
 6. Check stop, EOF, Ctrl+C during startup and use, launcher crash and external takeover from Windows Settings. Verify that the SSID disappears, handles drain and another owner can start. Record any delayed teardown, stalled callback or unexpected denial.
 
 The earlier single-phone Intel AC 3165 prototype observed successful retry closure and rejoin after expiry. Dropping a request alone was insufficient. This is historical evidence only. This repository's automated checks cover fake handles and subprocess behavior. Two-phone isolation, actual capacity release, compatibility across adapters and live publishing remain unverified.
+
+## Recording future runs
+
+For each device pair, record repetitions, transfer success, interruption duration, time from close request to lost connectivity, time to third-device admission, and whether the unaffected transfer completed. Record failures and retries separately. Test a desktop console, a desktop UI host and any intended packaged deployment. Include rapid reconnects, sleep/resume, simultaneous arrivals and shutdown with acquisitions pending.
+
+| Build and driver | Host type | Phone models and OS | Scenario and attempts | A traffic | B interruptions | C admission delay | Cleanup outcome |
+|---|---|---|---|---|---|---|---|
+| Pending | | | | | | | |
+
+A passing isolation run requires no unintended disconnect or failed transfer on B. A passing recovery run requires a successful independent connection and transfer from C. Publish the measured timings and avoid extrapolating capacity to other adapters.

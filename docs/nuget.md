@@ -29,9 +29,16 @@ using WinHotspot;
 static async Task<string> HostAsync(string secret, CancellationToken stop)
 {
     await using var owner = await ManagedHotspot.StartAsync("OfflineDemo", secret, 2, stop);
-    while (await Task.WhenAny(owner.Completion, Task.Delay(1000)) != owner.Completion)
-        Console.WriteLine(owner.Clients.Status().ClientCount);
-    return await owner.Completion;
+    while (true)
+    {
+        var state = owner.Clients.Status();
+        if (state.State == "closed") break;
+        Console.WriteLine(state.ClientCount);
+        await owner.Clients.WaitForChangeAsync(state.Revision);
+    }
+    var result = await owner.Termination;
+    Console.WriteLine($"Close errors {result.CloseErrors}, timed out {result.TimedOut}");
+    return result.Reason;
 }
 ```
 
@@ -39,6 +46,24 @@ Capture `owner.Clients.Lookup(remoteAddress)` while the connection is current. U
 
 Catch `HotspotException` for validation and policy failures. Inspect `Code` programmatically. Handle cancellation, timeouts and Windows exceptions separately.
 
+## Safe operations
+
+Lookup accepts canonical IPv4 and IPv4-mapped addresses. It fails if any admitted endpoint is unknown, membership changes or no unique current match exists. Skip the action on failure. A lookup cannot authenticate the caller. For delayed cancellation keep both IDs from the original decision.
+
+```csharp
+Guid policy = owner.Clients.SchedulePolicy(sessionId, graceSeconds: 5, blockSeconds: 30);
+// If the application later reverses this decision
+owner.Clients.CancelPolicy(deviceId, policy);
+```
+
+Cancellation by policy ID raises `stale_policy` if another policy replaced it. An idle record can be evicted and return `unknown_device`. The older `Unblock(deviceId)` intentionally clears any active policy.
+
+Controller methods synchronize state internally. Endpoint reads and closes can synchronously call Windows. Avoid using them on a latency-sensitive UI thread. The change waiter coalesces notifications and wakes on stop. Countdown changes, DHCP updates and passive block expiry require a fresh snapshot.
+
+The string `Completion` remains available. Inspect `Termination` for cleanup errors and timeout status. The 10-second cleanup deadline can return `stop_failed` with outstanding work. Ownership is retained until that work drains, potentially until process exit. Use the CLI if your host must be able to terminate a wedged owner. A clean managed close cannot establish physical disassociation.
+
 ## Windows permissions
 
 For capability-restricted packaged hosts, declare `<DeviceCapability Name="proximity"/>` for [Wi-Fi Direct](https://learn.microsoft.com/en-us/uwp/api/windows.devices.wifidirect) in the package manifest as needed. The optional read-only [tethering conflict check](https://learn.microsoft.com/en-us/uwp/api/windows.networking.networkoperators.networkoperatortetheringmanager.createfromconnectionprofile) may be unavailable without `wiFiControl`. [AppContainer and full-trust requirements differ](https://learn.microsoft.com/en-us/windows/uwp/packaging/app-capability-declarations). The library cannot grant its host permissions. API presence cannot predict driver support or policy restrictions. Validate the intended deployment on the target hardware.
+
+The global named ownership event coordinates cooperating desktop processes. A different Windows security context may receive `access_denied` instead of `busy`. Restricted AppContainer environments may lack access to that namespace. Full-trust desktop deployment is the primary target. Validate the host, driver and packaging combination separately.

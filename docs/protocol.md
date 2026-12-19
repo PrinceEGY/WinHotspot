@@ -4,10 +4,10 @@ Run `WinHotspot.Cli.exe describe` to get commands, flags, session fields, limits
 
 ## Responses
 
-Use UTF-8. Each ordinary command with `--json` emits one line. `describe` and `session` always use JSON. Examples of complete envelopes follow.
+Use strict UTF-8 with LF or CRLF. An optional BOM is accepted only at the beginning of stdin. Session requests are limited to 65,536 bytes excluding the initial BOM and line terminator. An oversized line is drained and returns invalid_argument. Invalid UTF-8 or unpaired Unicode surrogates return invalid_json. Snapshot replies can be larger than requests when many offline policies are active. Each ordinary command with `--json` emits one line. `describe` and `session` always use JSON. Examples of complete envelopes follow.
 
 ```json
-{"v":1,"ok":true,"data":{"state":"closed"}}
+{"v":1,"ok":true,"data":{"state":"closed","connectionErrors":0,"closeErrors":0}}
 {"v":1,"ok":false,"error":{"code":"stale_session","message":"Connection is no longer active.","exit":4}}
 ```
 
@@ -18,7 +18,7 @@ Branch on `ok` and `error.code`. Ignore unknown response fields. Ordinary exit c
 | 0 | Success or orderly session EOF | |
 | 2 | Usage or input | invalid_argument, invalid_json, invalid_version |
 | 3 | Feature or access unavailable | unsupported, access_denied |
-| 4 | State conflict | busy, closed, no_unique_client, stale_session, unknown_device, scheduled |
+| 4 | State conflict | busy, closed, no_unique_client, stale_session, stale_policy, unknown_device, scheduled |
 | 5 | Backend failure | publisher_failed, operation_failed, timeout |
 | 130 | Interrupted | cancelled |
 
@@ -32,7 +32,7 @@ The four top-level commands are `help`, `describe`, `capabilities` and `session`
 
 ## Managed subprocess
 
-Launch **one** child with `session`, redirect stdin and stdout privately, send one JSON object per line, flush and read one reply before sending the next. Send `start` first. Keep stdin open for the lifetime of the AP. No network control socket, prompt or startup banner. Do not log requests. Handle a terminal publisher failure or EOF even between commands. A request error returns an error envelope and the session usually remains usable. The process exit code describes the owner lifecycle. After a timeout discard the pipe and close the child before starting another. Allow at least 30 seconds for startup plus cleanup.
+Launch **one** child with `session`, redirect stdin and stdout privately, send one JSON object per line, flush and read one reply before sending the next. Send `start` first. Keep stdin open for the lifetime of the AP. No network control socket, prompt or startup banner. Do not log requests. Handle a terminal publisher failure or EOF even between commands. A request error returns an error envelope and the session usually remains usable. The process exit code describes the owner lifecycle. After a timeout discard the pipe and close the child before starting another. The owner allows 30 seconds for the Started event and 10 seconds for cleanup. Allow additional time for native startup calls. The examples use 45-second request timeouts. After a timeout or cancellation, never replay a mutation automatically. Create a fresh owner and start again. A terminal publisher_failed with message stop_failed means teardown failed or ran past its deadline. Exit 130 means cancellation.
 
 Every request requires numeric `v` equal to 1 and a case-sensitive `op`. Unknown or duplicate fields fail. Use null or omit limit at startup for automatic capacity. Positive integer limits count admitted handles. Lowering the limit preserves existing clients and closes new arrivals until room is available.
 
@@ -44,15 +44,19 @@ Every request requires numeric `v` equal to 1 and a case-sensitive `op`. Unknown
 | disconnect | sessionId | Close once, clear schedule, allow rejoining |
 | block | sessionId, seconds | Close the current handle and attempt to close each retry during the cooldown |
 | schedule | sessionId, graceSeconds, optional blockSeconds | Release after grace, then optionally block |
-| cancel, unblock | deviceId | Clear a pending release or block |
+| cancel, unblock | deviceId, optional policyId | Clear a pending release or block, conditionally if policyId is provided |
 | policy | limit | Positive integer or null |
 | stop | | Dispose, reply with closed state and exit |
 
+Use canonical dotted-decimal IPv4 addresses or `::ffff:` followed by canonical IPv4. Leading zeros, shortened forms and hexadecimal input fail. Lookup reads the current handles and rechecks the matching endpoint. Missing endpoint information on any active link, membership changes or an ambiguous address can produce `no_unique_client`. Skip the mutation in that case. Endpoint observations cannot authenticate a phone.
+
+For delayed cancellation, capture the device's `policyId` from the schedule or block reply and send it with `deviceId`. The same ID applies through grace and the subsequent block. A replacement or expired policy returns `stale_policy` for a retained device. A forgotten idle device returns `unknown_device`. Omitting policyId unconditionally clears whichever policy is active at execution time. Older v1 executables reject the optional field. Check `describe` for support and never silently retry without the condition.
+
 Durations are integer seconds from 1 to 86400. For schedule, omitted or zero blockSeconds means disconnect only. Grace follows the same Windows device identity across early departure and rejoin. Mutations require the current connection's opaque sessionId, except cancellation by publisher-local deviceId. No durable identifiers. Capture sessionId when associating work with a connection. Never resolve an old IP again to perform a delayed action.
 
-Except for lookup and stop, data is a snapshot with state, limit, clientCount, hostAddress, connectionErrors, closeErrors and devices. Each device has deviceId, sessionId, address, graceSeconds, blockSeconds and retryCloses. Offline devices with pending timers have null sessionId and address. IPv4 endpoints may be unknown. Retry counts record close attempts. Even when closeErrors is zero, Windows may have briefly admitted the phone. Check actual connectivity separately. A block cannot enforce access control.
+Except for lookup and stop, data is a snapshot with state, limit, clientCount, hostAddress, connectionErrors, closeErrors and devices. Each device has deviceId, sessionId, address, graceSeconds, blockSeconds and retryCloses. Each device also has a nullable policyId. The snapshot revision tracks managed state changes, excluding DHCP and elapsed time. Offline devices with pending timers have null sessionId and address. IPv4 endpoints may be unknown. Retry counts accumulate for the retained peer record and record close attempts. Inactive records can be evicted under churn. A reappearing Windows identity receives the same publisher-local deviceId with fresh counters. Stop returns the closed state and final connectionErrors and closeErrors. Even when closeErrors is zero, Windows may have briefly admitted the phone. Check actual connectivity separately. A block cannot enforce access control.
 
-Before a client connects, hostAddress is a best-effort hint based on a unique active Wi-Fi Direct interface IPv4 address. It may initially be null. Poll status until available and validate before binding a service. A connected client's local endpoint takes precedence. Startup rejects a pre-existing active Wi-Fi Direct IPv4 interface as busy.
+When no current endpoint is available, hostAddress is a best-effort hint based on a unique active Wi-Fi Direct interface IPv4 address. It may initially be null. Poll status until available and validate before binding a service. A connected client's local endpoint takes precedence. Startup rejects a pre-existing active Wi-Fi Direct IPv4 interface as busy.
 
 ### Simulation
 
