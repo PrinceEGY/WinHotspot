@@ -4,7 +4,9 @@ public class PeerControllerTests
 {
     private sealed class Link(string? address) : ILink
     {
-        public bool Connected { get; set; } = true;
+        internal Func<bool>? Probe;
+        private bool connected = true;
+        public bool Connected { get => Probe?.Invoke() ?? connected; set => connected = value; }
         public string? Address { get; set; } = address;
         public Action? Reading;
         public string? Local;
@@ -393,5 +395,18 @@ public class PeerControllerTests
         Assert.Equal(block, Assert.Single(p.Status().Devices).PolicyId);
         now += 60000;
         Assert.Equal("stale_policy", Assert.Throws<HotspotException>(() => p.CancelPolicy(a.DeviceId, block)).Code);
+    }
+
+    [Fact]
+    public async Task DepartureDuringConnectionProbeDoesNotLoseReplacement()
+    {
+        var p = New();
+        var old = await Join(p, "a");
+        old.Probe = () => { old.Callback!(); throw new ObjectDisposedException("old"); };
+        var replacement = await Join(p, "a");
+        Assert.Equal(0, p.Status().ConnectionErrors);
+        Assert.Equal(1, p.Status().ClientCount);
+        Assert.Equal(0, replacement.Closed);
+        Assert.Equal(1, old.Closed);
     }
 }

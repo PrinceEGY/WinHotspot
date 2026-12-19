@@ -20,6 +20,7 @@ internal sealed class WindowsPublisherBackend : IPublisherBackend
 {
     private readonly WiFiDirectAdvertisementPublisher publisher = new();
     private readonly WiFiDirectConnectionListener listener = new();
+    private readonly TaskCompletionSource running = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource halted = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private Action started = null!;
     private Action<string> ended = null!;
@@ -48,11 +49,15 @@ internal sealed class WindowsPublisherBackend : IPublisherBackend
     private void StatusChanged(WiFiDirectAdvertisementPublisher sender,
         WiFiDirectAdvertisementPublisherStatusChangedEventArgs args)
     {
-        if (args.Status == State.Started) started();
+        if (args.Status == State.Started)
+        {
+            running.TrySetResult();
+            started();
+        }
         if (args.Status is State.Aborted or State.Stopped)
         {
-            ended($"{args.Status} ({args.Error})");
             halted.TrySetResult();
+            ended($"{args.Status} ({args.Error})");
         }
     }
 
@@ -79,13 +84,31 @@ internal sealed class WindowsPublisherBackend : IPublisherBackend
         }
         finally
         {
-            if (subscribed && publisher.Status is not (State.Stopped or State.Aborted) &&
-                (startReturned || publisher.Status == State.Started))
-            {
-                // Even if Stop throws, do not allow a new owner until Windows confirms termination.
-                try { publisher.Stop(); }
-                finally { await halted.Task.ConfigureAwait(false); }
-            }
+            if (subscribed && (startReturned || publisher.Status == State.Started))
+                await StopPublisherAsync(() => publisher.Status, publisher.Stop, running.Task, halted.Task)
+                    .ConfigureAwait(false);
+        }
+    }
+
+    // A successful Start call can precede Started. An early Stop may be ignored in Created.
+    internal static async Task StopPublisherAsync(Func<State> status, Action stop, Task running, Task halted)
+    {
+        bool Terminal() => halted.IsCompleted || status() is State.Stopped or State.Aborted;
+        if (Terminal()) return;
+        if (status() == State.Created)
+        {
+            try { stop(); }
+            catch { /* Retry on Started, or observe the terminal event. */ }
+            if (Terminal()) return;
+            await Task.WhenAny(running, halted).ConfigureAwait(false);
+            if (Terminal()) return;
+        }
+        try { stop(); }
+        catch when (Terminal()) { return; }
+        finally
+        {
+            // A stop failure with a still-live publisher must not permit a replacement owner.
+            if (!Terminal()) await halted.ConfigureAwait(false);
         }
     }
 

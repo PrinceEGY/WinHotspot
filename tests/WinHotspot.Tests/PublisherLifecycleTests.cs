@@ -1,3 +1,5 @@
+using State = Windows.Devices.WiFiDirect.WiFiDirectAdvertisementPublisherStatus;
+
 namespace WinHotspot.Tests;
 
 public class PublisherLifecycleTests
@@ -158,5 +160,59 @@ public class PublisherLifecycleTests
             await Task.WhenAll(owner.DisposeAsync().AsTask(), owner.DisposeAsync().AsTask()).WaitAsync(Deadline);
             Assert.True(b.Disposed && b.Lease.Released.Task.IsCompleted);
         }
+    }
+
+    [Fact]
+    public async Task CancelledStartupRetriesStopOnLateStarted()
+    {
+        var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var halted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var status = State.Created;
+        int calls = 0;
+        var stop = WindowsPublisherBackend.StopPublisherAsync(() => status, () =>
+        {
+            if (++calls == 1) throw new InvalidOperationException();
+            halted.SetResult();
+        }, running.Task, halted.Task);
+        Assert.False(stop.IsCompleted);
+        status = State.Started;
+        running.SetResult();
+        await stop.WaitAsync(Deadline);
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task ConcurrentAbortAlreadyHalted()
+    {
+        var state = State.Started;
+        var pending = new TaskCompletionSource();
+        await WindowsPublisherBackend.StopPublisherAsync(() => state, () =>
+        {
+            state = State.Aborted;
+            throw new InvalidOperationException();
+        }, Task.CompletedTask, pending.Task).WaitAsync(Deadline);
+    }
+
+    [Fact]
+    public async Task StalledCloseDoesNotHoldOtherClients()
+    {
+        var b = new Backend();
+        await using var owner = await b.StartOwner();
+        using var resume = new ManualResetEventSlim();
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = new Link { DuringClose = () => resume.Wait(Deadline) };
+        var second = new Link { DuringClose = () => closed.SetResult() };
+        await owner.Clients.ConnectAsync("a", () => Task.FromResult<ILink>(first));
+        await owner.Clients.ConnectAsync("b", () => Task.FromResult<ILink>(second));
+        var stop = owner.DisposeAsync().AsTask();
+        try
+        {
+            await closed.Task.WaitAsync(Deadline);
+            Assert.False(stop.IsCompleted);
+        }
+        finally { resume.Set(); }
+        await stop.WaitAsync(Deadline);
+        Assert.Equal(1, first.Closes);
+        Assert.Equal(1, second.Closes);
     }
 }

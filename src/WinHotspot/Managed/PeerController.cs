@@ -176,7 +176,16 @@ public sealed class PeerController
             }
             if (previous != null)
             {
-                if (previous.Connected) return;
+                bool connected;
+                try { connected = previous.Connected; }
+                catch
+                {
+                    // A concurrent departure may already have disposed the old device.
+                    lock (gate) { if (ReferenceEquals(peer.Link, previous)) throw; }
+                    connected = false;
+                }
+                lock (gate)
+                    if (connected && ReferenceEquals(peer.Link, previous)) return;
                 Left(peer, previous);
             }
 
@@ -383,7 +392,16 @@ public sealed class PeerController
                 if (Detach(p) is { } link) (expired ??= []).Add((p, link));
             }
         }
-        if (expired != null) foreach (var (peer, link) in expired) CloseDetached(peer, link);
+        if (expired != null) CloseAll(expired);
+    }
+
+    private void CloseAll(IEnumerable<(Peer Peer, ILink Link)> links)
+    {
+        foreach (var (peer, link) in links)
+        {
+            if (timer == null) CloseDetached(peer, link);
+            else _ = Task.Run(() => CloseDetached(peer, link)); // Counted at detach, covered by Drained.
+        }
     }
 
     // Observations belong to one caller. A slow read can never publish an old address into another lookup.
@@ -462,9 +480,6 @@ public sealed class PeerController
             timer?.Dispose();
             CheckDrain();
         }
-        return () =>
-        {
-            foreach (var (peer, link) in links) CloseDetached(peer, link);
-        };
+        return () => CloseAll(links);
     }
 }
