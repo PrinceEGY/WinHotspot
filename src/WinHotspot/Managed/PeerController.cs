@@ -29,7 +29,29 @@ public sealed class PeerController
     private int? limit;
     private bool stopped;
     private int errors, closeErrors;
-    private long membership;
+    private long membership, revision;
+    private TaskCompletionSource<long>? changed;
+
+    // Called only under gate. Coalesce updates without invoking consumers on Windows callback threads.
+    private void Changed()
+    {
+        revision++;
+        changed?.TrySetResult(revision);
+        changed = null;
+    }
+
+    /// <summary>Wait for a managed connection or policy change since a snapshot, then refresh Status.
+    /// Does not signal DHCP changes, countdown ticks or passive cooldown expiry. Returns immediately on stop.</summary>
+    public Task<long> WaitForChangeAsync(long afterRevision, CancellationToken cancellationToken = default)
+    {
+        lock (gate)
+        {
+            if (stopped || afterRevision != revision) return Task.FromResult(revision);
+            changed ??= new(TaskCreationOptions.RunContinuationsAsynchronously);
+            return changed.Task.WaitAsync(cancellationToken);
+        }
+    }
+
     private int pending, nativeWork;
     private readonly TaskCompletionSource drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal Task Drained => drained.Task;
@@ -92,7 +114,13 @@ public sealed class PeerController
     public void SetLimit(int? value)
     {
         if (value is <= 0) throw new HotspotException("invalid_argument", "Limit must be positive or automatic.");
-        lock (gate) { Check(); limit = value; }
+        lock (gate)
+        {
+            Check();
+            if (limit == value) return;
+            limit = value;
+            Changed();
+        }
     }
 
     internal void Error() => Interlocked.Increment(ref errors);
@@ -112,6 +140,7 @@ public sealed class PeerController
         if (old != null)
         {
             membership++;
+            Changed();
             nativeWork++;
             peer.Closing = new(TaskCreationOptions.RunContinuationsAsynchronously);
             peer.LastSeen = clock();
@@ -209,6 +238,7 @@ public sealed class PeerController
                 if ((reject && peer.BlockUntil != 0) || peer.BlockUntil > clock())
                 {
                     peer.Retries++;
+                    Changed();
                     return true;
                 }
                 return stopped || peer.Generation != generation || Full;
@@ -227,6 +257,7 @@ public sealed class PeerController
                 peer.Link = link;
                 peer.Session = Guid.NewGuid();
                 membership++;
+                Changed();
                 owned = null;
             }
         }
@@ -348,6 +379,7 @@ public sealed class PeerController
             p.ReleaseAt = clock() + graceSeconds * 1000L;
             p.Duration = blockSeconds;
             p.PolicyId = Guid.NewGuid();
+            Changed();
             Arm();
             return p.PolicyId.Value;
         }
@@ -372,6 +404,7 @@ public sealed class PeerController
             p.PolicyId = null;
             p.ReleaseAt = null;
             p.BlockUntil = 0;
+            Changed();
             Arm();
         }
     }
@@ -390,6 +423,7 @@ public sealed class PeerController
                 p.BlockUntil = due + p.Duration * 1000L;
                 p.Generation++;
                 if (Detach(p) is { } link) (expired ??= []).Add((p, link));
+                else Changed();
             }
         }
         if (expired != null) CloseAll(expired);
@@ -446,6 +480,7 @@ public sealed class PeerController
     {
         Tick();
         var snapshot = Observe();
+        var addresses = snapshot.Endpoints.ToDictionary(e => e.Session, e => e.Address);
         var locals = snapshot.Endpoints.Select(e => e.Local).OfType<string>().Distinct().ToArray();
         var host = locals is [var local] ? local : null;
         if (locals.Length == 0 && !Volatile.Read(ref stopped)) host = hostHint?.Invoke();
@@ -456,13 +491,13 @@ public sealed class PeerController
             int Remaining(long? at) => (int)(Math.Max(0, (at ?? 0) - now + 999) / 1000);
             var devices = peers.Values.Where(p => p.Link != null || p.ReleaseAt != null || p.BlockUntil > now)
                 .Select(p => new ManagedClient(p.Id, p.Session,
-                    snapshot.Endpoints.FirstOrDefault(e => e.Session == p.Session).Address, Remaining(p.ReleaseAt),
+                    p.Session is Guid id ? addresses.GetValueOrDefault(id) : null, Remaining(p.ReleaseAt),
                     Remaining(p.BlockUntil), p.Retries)
                 {
                     PolicyId = p.ReleaseAt != null || p.BlockUntil > now ? p.PolicyId : null
                 }).ToArray();
             return new(stopped ? "closed" : "running", limit, Count, devices, errors, closeErrors,
-                stopped || snapshot.Version != membership ? null : host);
+                stopped || snapshot.Version != membership ? null : host) { Revision = revision };
         }
     }
 
@@ -475,6 +510,7 @@ public sealed class PeerController
         lock (gate)
         {
             stopped = true;
+            Changed();
             links = peers.Values.Where(p => p.Link != null).Select(p => (p, Detach(p)!)).ToArray();
             peers.Clear();
             timer?.Dispose();

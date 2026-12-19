@@ -66,6 +66,7 @@ internal static class CommandCatalog
                 state = "running|closed",
                 limit = "integer|null",
                 clientCount = "integer",
+                revision = "integer",
                 devices = "device[]",
                 connectionErrors = "integer",
                 closeErrors = "integer",
