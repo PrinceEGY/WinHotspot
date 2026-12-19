@@ -18,9 +18,9 @@ internal static class CommandCatalog
     {
         ["start"] = ["ssid", "passphrase", "limit?"],
         ["status"] = [], ["lookup"] = ["address"], ["disconnect"] = ["sessionId"],
-        ["block"] = ["sessionId", "seconds"], ["unblock"] = ["deviceId"],
+        ["block"] = ["sessionId", "seconds"], ["unblock"] = ["deviceId", "policyId?"],
         ["schedule"] = ["sessionId", "graceSeconds", "blockSeconds?"],
-        ["cancel"] = ["deviceId"], ["policy"] = ["limit"], ["stop"] = [],
+        ["cancel"] = ["deviceId", "policyId?"], ["policy"] = ["limit"], ["stop"] = [],
         ["join"] = ["device", "address"], ["leave"] = ["device"], ["advance"] = ["seconds"]
     };
 
@@ -35,6 +35,7 @@ internal static class CommandCatalog
         ["closed"] = new { exit = 4, description = "Session has not started or is already closed." },
         ["no_unique_client"] = new { exit = 4, description = "Address is missing, changing or ambiguous." },
         ["stale_session"] = new { exit = 4, description = "Connection sessionId is no longer active." },
+        ["stale_policy"] = new { exit = 4, description = "Policy expired or was replaced." },
         ["unknown_device"] = new { exit = 4, description = "DeviceId is unknown in this session." },
         ["scheduled"] = new { exit = 4, description = "Device already has a pending scheduled release; cancel it first." },
         ["publisher_failed"] = new { exit = 5, description = "Wi-Fi Direct publisher aborted, stopped unexpectedly or failed to stop." },
@@ -73,6 +74,7 @@ internal static class CommandCatalog
             device = new
             {
                 deviceId = "uuid",
+                policyId = "uuid|null",
                 sessionId = "uuid|null",
                 address = "ipv4|null",
                 graceSeconds = "integer",
@@ -80,7 +82,7 @@ internal static class CommandCatalog
                 retryCloses = "integer"
             },
             lookup = new { sessionId = "uuid" },
-            stop = new { state = "closed" }
+            stop = new { state = "closed", connectionErrors = "integer", closeErrors = "integer" }
         },
         operations = new Dictionary<string, object>
         {
@@ -89,9 +91,9 @@ internal static class CommandCatalog
             ["lookup"] = new { request = new { address = "ipv4" }, response = "lookup" },
             ["disconnect"] = new { request = new { sessionId = "uuid" }, response = "snapshot" },
             ["block"] = new { request = new { sessionId = "uuid", seconds = "integer" }, response = "snapshot" },
-            ["unblock"] = new { request = new { deviceId = "uuid" }, response = "snapshot" },
+            ["unblock"] = new { request = new { deviceId = "uuid", policyId = "uuid (optional)" }, response = "snapshot" },
             ["schedule"] = new { request = new { sessionId = "uuid", graceSeconds = "integer", blockSeconds = "integer (optional)" }, response = "snapshot" },
-            ["cancel"] = new { request = new { deviceId = "uuid" }, response = "snapshot" },
+            ["cancel"] = new { request = new { deviceId = "uuid", policyId = "uuid (optional)" }, response = "snapshot" },
             ["policy"] = new { request = new { limit = "integer|null" }, response = "snapshot" },
             ["stop"] = new { request = new { }, response = "stop" },
             ["join"] = new { request = new { device = "string", address = "ipv4" }, response = "snapshot", simulationOnly = true },

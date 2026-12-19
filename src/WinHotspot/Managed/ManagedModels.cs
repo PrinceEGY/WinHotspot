@@ -19,7 +19,11 @@ public sealed record ManagedCapabilities(string WindowsVersion, bool ManagedPubl
 /// <summary>A device in this publisher. SessionId changes on reconnect and is null while offline.
 /// RetryCloses counts attempts to close blocked retries, not verified disconnections.</summary>
 public sealed record ManagedClient(Guid DeviceId, Guid? SessionId, string? Address,
-    int GraceSeconds, int BlockSeconds, int RetryCloses);
+    int GraceSeconds, int BlockSeconds, int RetryCloses)
+{
+    /// <summary>Use with CancelPolicy to avoid clearing a replacement policy. Null when no policy is active.</summary>
+    public Guid? PolicyId { get; init; }
+}
 /// <summary>ClientCount counts admitted handles. Devices also includes offline devices with pending policies.
 /// A null limit means automatic admission. HostAddress may be unknown until DHCP completes.</summary>
 public sealed record ManagedStatus(string State, int? Limit, int ClientCount,

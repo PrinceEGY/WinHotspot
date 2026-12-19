@@ -11,6 +11,7 @@ public sealed class PeerController
         internal readonly SemaphoreSlim Requests = new(1);
         internal Guid? Session;
         internal ILink? Link;
+        internal Guid? PolicyId;
         internal long? ReleaseAt;
         internal int Duration;
         internal long BlockUntil;
@@ -292,14 +293,18 @@ public sealed class PeerController
 
     /// <summary>Close this connection and reactively close retries for 1–86400 seconds.
     /// A phone may still associate briefly and occupy an adapter slot.</summary>
-    public void Block(Guid sessionId, int seconds)
+    public void Block(Guid sessionId, int seconds) => BlockPolicy(sessionId, seconds);
+
+    /// <summary>Apply a reactive block and return its ID for conditional cancellation.</summary>
+    public Guid BlockPolicy(Guid sessionId, int seconds)
     {
         Duration(seconds);
-        Release(sessionId, seconds);
+        return Release(sessionId, seconds);
     }
 
-    private void Release(Guid sessionId, int seconds)
+    private Guid Release(Guid sessionId, int seconds)
     {
+        var policyId = seconds == 0 ? Guid.Empty : Guid.NewGuid();
         Tick();
         ILink? link;
         Peer p;
@@ -307,16 +312,22 @@ public sealed class PeerController
         {
             p = Session(sessionId);
             p.Generation++;
+            p.PolicyId = seconds == 0 ? null : policyId;
             p.ReleaseAt = null;
             p.BlockUntil = clock() + seconds * 1000L;
             link = Detach(p);
             Arm();
         }
         CloseDetached(p, link!);
+        return policyId;
     }
 
     /// <summary>Bind a policy to this device through early departure and rejoin. Zero block seconds just disconnects.</summary>
-    public void Schedule(Guid sessionId, int graceSeconds, int blockSeconds = 0)
+    public void Schedule(Guid sessionId, int graceSeconds, int blockSeconds = 0) =>
+        SchedulePolicy(sessionId, graceSeconds, blockSeconds);
+
+    /// <summary>Schedule a release and return its ID. It survives the transition from grace to cooldown.</summary>
+    public Guid SchedulePolicy(Guid sessionId, int graceSeconds, int blockSeconds = 0)
     {
         Duration(graceSeconds);
         if (blockSeconds != 0) Duration(blockSeconds);
@@ -327,12 +338,19 @@ public sealed class PeerController
             if (p.ReleaseAt != null) throw new HotspotException("scheduled", "Cancel the current schedule first.");
             p.ReleaseAt = clock() + graceSeconds * 1000L;
             p.Duration = blockSeconds;
+            p.PolicyId = Guid.NewGuid();
             Arm();
+            return p.PolicyId.Value;
         }
     }
 
     /// <summary>Clear a block or cancel a pending release by the publisher-local device ID.</summary>
-    public void Unblock(Guid deviceId)
+    public void Unblock(Guid deviceId) => ClearPolicy(deviceId, null);
+
+    /// <summary>Cancel only the specified active policy. An expired or replaced policy raises stale_policy.</summary>
+    public void CancelPolicy(Guid deviceId, Guid policyId) => ClearPolicy(deviceId, policyId);
+
+    private void ClearPolicy(Guid deviceId, Guid? expected)
     {
         Tick();
         lock (gate)
@@ -340,6 +358,9 @@ public sealed class PeerController
             Check();
             var p = peers.Values.FirstOrDefault(p => p.Id == deviceId)
                 ?? throw new HotspotException("unknown_device", "Device is unknown in this run.");
+            if (expected.HasValue && (p.PolicyId != expected || (p.ReleaseAt == null && p.BlockUntil <= clock())))
+                throw new HotspotException("stale_policy", "Policy is no longer active.");
+            p.PolicyId = null;
             p.ReleaseAt = null;
             p.BlockUntil = 0;
             Arm();
@@ -418,7 +439,10 @@ public sealed class PeerController
             var devices = peers.Values.Where(p => p.Link != null || p.ReleaseAt != null || p.BlockUntil > now)
                 .Select(p => new ManagedClient(p.Id, p.Session,
                     snapshot.Endpoints.FirstOrDefault(e => e.Session == p.Session).Address, Remaining(p.ReleaseAt),
-                    Remaining(p.BlockUntil), p.Retries)).ToArray();
+                    Remaining(p.BlockUntil), p.Retries)
+                {
+                    PolicyId = p.ReleaseAt != null || p.BlockUntil > now ? p.PolicyId : null
+                }).ToArray();
             return new(stopped ? "closed" : "running", limit, Count, devices, errors, closeErrors,
                 stopped || snapshot.Version != membership ? null : host);
         }

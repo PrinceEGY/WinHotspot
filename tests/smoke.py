@@ -119,7 +119,7 @@ expected_errors = {
     "invalid_argument": 2, "invalid_json": 2, "invalid_version": 2,
     "unsupported": 3, "access_denied": 3,
     "busy": 4, "closed": 4, "no_unique_client": 4, "stale_session": 4,
-    "unknown_device": 4, "scheduled": 4,
+    "stale_policy": 4, "unknown_device": 4, "scheduled": 4,
     "publisher_failed": 5, "operation_failed": 5, "timeout": 5,
     "cancelled": 130,
 }
@@ -224,7 +224,7 @@ for limit in (1, 2, None):
 
         address = "192.0.2.8"
         a = sim.call("join", device="a", address=address)["devices"][0]
-        assert set(contract["schemas"]["responses"]["device"]) <= set(a)
+        assert set(contract["schemas"]["responses"]["device"]) == set(a)
         # Octal equivalent of 192.0.2.8 must not match via lookup
         sim.call("lookup", "invalid_argument", 2, address="192.0.2.010")
         sid = sim.call("lookup", address=address)["sessionId"]
@@ -235,7 +235,13 @@ for limit in (1, 2, None):
         if limit == 1:
             # Denied join must not leave a stale fake behind
             sim.call("leave", "invalid_argument", 2, device="b")
-        sim.call("schedule", sessionId=sid, graceSeconds=2, blockSeconds=5)
+        old = sim.call("schedule", sessionId=sid, graceSeconds=1)["devices"][0]["policyId"]
+        sim.call("schedule", "scheduled", 4, sessionId=sid, graceSeconds=1)
+        sim.call("cancel", deviceId=a["deviceId"], policyId=old)
+        scheduled = sim.call("schedule", sessionId=sid, graceSeconds=2, blockSeconds=5)
+        current = scheduled["devices"][0]["policyId"]
+        assert current and current != old
+        sim.call("cancel", "stale_policy", 4, deviceId=a["deviceId"], policyId=old)
         sim.call("leave", device="a")
         # Departed fake must be cleaned up so a second leave fails
         sim.call("leave", "invalid_argument", 2, device="a")
@@ -246,6 +252,7 @@ for limit in (1, 2, None):
         sim.call("advance", seconds=2)
         state = sim.call("join", device="a", address=address)
         assert state["devices"][0]["retryCloses"] == 1
+        assert state["devices"][0]["policyId"] == current
         # Blocked retry must not leave a stale fake behind
         sim.call("leave", "invalid_argument", 2, device="a")
         assert sim.call("lookup", address=address)["sessionId"] == new
@@ -271,6 +278,6 @@ for limit in (1, 2, None):
         assert sim.call("lookup", address="0.0.0.0")["sessionId"]
         sim.call("leave", device="z")
         if limit is not None:
-            assert sim.call("stop")["state"] == "closed"
+            assert sim.call("stop") == {"state": "closed", "closeErrors": 0, "connectionErrors": 0}
 
 print("CLI smoke passed (describe, framing, surrogates, 64KiB recovery, IPv4, cleanup, limits, EOF, redaction).")

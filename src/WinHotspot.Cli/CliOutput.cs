@@ -35,7 +35,7 @@ internal static class CliOutput
         {
             "invalid_argument" or "invalid_json" or "invalid_version" => 2,
             "unsupported" or "access_denied" => 3,
-            "busy" or "closed" or "stale_session" or "no_unique_client" or "unknown_device" or "scheduled" => 4,
+            "busy" or "closed" or "stale_session" or "stale_policy" or "no_unique_client" or "unknown_device" or "scheduled" => 4,
             "cancelled" => 130, _ => 5
         };
         if (UseJson) Console.WriteLine(JsonSerializer.Serialize(new { v = 1, ok = false, error = new { code, message, exit } }, Json));

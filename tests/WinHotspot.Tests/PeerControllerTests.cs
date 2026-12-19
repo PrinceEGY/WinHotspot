@@ -376,4 +376,22 @@ public class PeerControllerTests
         Assert.InRange(p.RetainedCount, 1, 256);
         Assert.Equal(1, (await Join(p, "a")).Closed);
     }
+
+    [Fact]
+    public async Task ConditionalCancellationProtectsReplacementPolicy()
+    {
+        var p = New();
+        await Join(p, "a");
+        var a = Assert.Single(p.Status().Devices);
+        var schedule = p.SchedulePolicy(a.SessionId!.Value, 1, 10);
+        now = 2000;
+        Assert.Equal(schedule, Assert.Single(p.Status().Devices).PolicyId);
+        p.CancelPolicy(a.DeviceId, schedule);
+        await Join(p, "a");
+        var block = p.BlockPolicy(p.Lookup("192.0.2.2"), 60);
+        Assert.Equal("stale_policy", Assert.Throws<HotspotException>(() => p.CancelPolicy(a.DeviceId, schedule)).Code);
+        Assert.Equal(block, Assert.Single(p.Status().Devices).PolicyId);
+        now += 60000;
+        Assert.Equal("stale_policy", Assert.Throws<HotspotException>(() => p.CancelPolicy(a.DeviceId, block)).Code);
+    }
 }
