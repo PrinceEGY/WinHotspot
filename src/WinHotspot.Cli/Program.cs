@@ -7,12 +7,18 @@ internal static class Program
 {
     private static async Task<int> Main(string[] args)
     {
-        Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
+        Console.InputEncoding = new UTF8Encoding(false, true);
+        Console.OutputEncoding = new UTF8Encoding(false);
         var positional = args.Where(a => a != "--json").ToArray();
         var cmd = positional.FirstOrDefault() ?? "help";
         UseJson = positional.Length != args.Length || cmd is "describe" or "session";
         using var cancel = new CancellationTokenSource();
-        Console.CancelKeyPress += (_, e) => { e.Cancel = true; cancel.Cancel(); };
+        ConsoleCancelEventHandler onCancel = (_, e) =>
+        {
+            e.Cancel = true;
+            try { cancel.Cancel(); } catch (ObjectDisposedException) { }
+        };
+        Console.CancelKeyPress += onCancel;
         try
         {
             if (cmd is "-h" or "--help") cmd = "help";
@@ -34,5 +40,6 @@ internal static class Program
             return 0;
         }
         catch (Exception e) { return Fail(e); }
+        finally { Console.CancelKeyPress -= onCancel; }
     }
 }

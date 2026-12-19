@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using WinHotspot;
 
@@ -23,6 +24,7 @@ internal static class CliOutput
         var (code, message) = e switch
         {
             HotspotException h => (h.Code, h.Message),
+            DecoderFallbackException => ("invalid_json", "Expected valid UTF-8 JSON."),
             JsonException => ("invalid_json", "Expected a single v1 JSON object."),
             OperationCanceledException => ("cancelled", "Operation cancelled."),
             TimeoutException => ("timeout", "Operation timed out."),
