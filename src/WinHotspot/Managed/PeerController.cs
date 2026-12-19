@@ -29,7 +29,38 @@ public sealed class PeerController
     private bool stopped;
     private int errors, closeErrors;
     private long membership;
-    private int pending;
+    private int pending, nativeWork;
+    private readonly TaskCompletionSource drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal Task Drained => drained.Task;
+    internal int CloseErrors => Volatile.Read(ref closeErrors);
+    internal int ConnectionErrors => Volatile.Read(ref errors);
+    private readonly Timer? timer;
+    private bool timerRunning;
+
+    private void CheckDrain()
+    {
+        if (stopped && pending == 0 && nativeWork == 0) drained.TrySetResult();
+    }
+
+    // Only live owners run timers. Reschedule under gate to avoid losing an earlier deadline.
+    private void Arm()
+    {
+        if (timer == null || timerRunning || stopped) return;
+        var next = peers.Values.Min(p => p.ReleaseAt);
+        timer.Change(next.HasValue ? Math.Max(0, next.Value - clock()) : Timeout.Infinite, Timeout.Infinite);
+    }
+
+    private void OnTimer(object? state)
+    {
+        lock (gate)
+        {
+            if (timerRunning || stopped) return;
+            timerRunning = true;
+        }
+        try { Tick(); }
+        finally { lock (gate) { timerRunning = false; Arm(); } }
+    }
+
     internal int RetainedCount { get { lock (gate) return peers.Count; } }
 
     // History is only a convenience. Never evict a live policy, close, or queued acquisition.
@@ -41,11 +72,12 @@ public sealed class PeerController
         foreach (var entry in idle.Take(Math.Max(0, idle.Length - 192))) peers.Remove(entry.Key);
     }
 
-    internal PeerController(int? limit, Func<long> clock, Func<string?>? hostHint = null)
+    internal PeerController(int? limit, Func<long> clock, Func<string?>? hostHint = null, bool automaticTimers = false)
     {
         this.clock = clock;
         this.hostHint = hostHint;
         SetLimit(limit);
+        if (automaticTimers) timer = new Timer(OnTimer);
     }
 
     private int Count => peers.Values.Count(p => p.Link != null);
@@ -79,6 +111,7 @@ public sealed class PeerController
         if (old != null)
         {
             membership++;
+            nativeWork++;
             peer.Closing = new(TaskCreationOptions.RunContinuationsAsynchronously);
             peer.LastSeen = clock();
         }
@@ -92,6 +125,8 @@ public sealed class PeerController
         {
             peer.Closing!.TrySetResult();
             peer.Closing = null;
+            nativeWork--;
+            CheckDrain();
         }
     }
 
@@ -195,6 +230,7 @@ public sealed class PeerController
             {
                 peer.Pending--;
                 pending--;
+                CheckDrain();
             }
         }
     }
@@ -274,6 +310,7 @@ public sealed class PeerController
             p.ReleaseAt = null;
             p.BlockUntil = clock() + seconds * 1000L;
             link = Detach(p);
+            Arm();
         }
         CloseDetached(p, link!);
     }
@@ -290,6 +327,7 @@ public sealed class PeerController
             if (p.ReleaseAt != null) throw new HotspotException("scheduled", "Cancel the current schedule first.");
             p.ReleaseAt = clock() + graceSeconds * 1000L;
             p.Duration = blockSeconds;
+            Arm();
         }
     }
 
@@ -304,6 +342,7 @@ public sealed class PeerController
                 ?? throw new HotspotException("unknown_device", "Device is unknown in this run.");
             p.ReleaseAt = null;
             p.BlockUntil = 0;
+            Arm();
         }
     }
 
@@ -329,14 +368,20 @@ public sealed class PeerController
     // Observations belong to one caller. A slow read can never publish an old address into another lookup.
     private readonly record struct Endpoint(Guid Session, ILink Link, string? Address, string? Local);
 
-    private static (string? Address, string? Local) Read(ILink link)
+    private (string? Address, string? Local) Read(ILink link)
     {
+        lock (gate)
+        {
+            if (stopped) return default;
+            nativeWork++;
+        }
         try
         {
             var pair = link.ReadEndpoints();
             return link.Connected ? pair : default;
         }
         catch { return default; } // A departure may concurrently dispose the native handle.
+        finally { lock (gate) { nativeWork--; CheckDrain(); } }
     }
 
     private (long Version, Endpoint[] Endpoints) Observe()
@@ -379,7 +424,10 @@ public sealed class PeerController
         }
     }
 
-    internal void Stop()
+    internal void Stop() => BeginStop()();
+
+    // Mark closed synchronously. The owner can then run the potentially blocking closes independently.
+    internal Action BeginStop()
     {
         (Peer, ILink)[] links;
         lock (gate)
@@ -387,7 +435,12 @@ public sealed class PeerController
             stopped = true;
             links = peers.Values.Where(p => p.Link != null).Select(p => (p, Detach(p)!)).ToArray();
             peers.Clear();
+            timer?.Dispose();
+            CheckDrain();
         }
-        foreach (var (peer, link) in links) CloseDetached(peer, link);
+        return () =>
+        {
+            foreach (var (peer, link) in links) CloseDetached(peer, link);
+        };
     }
 }

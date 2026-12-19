@@ -24,3 +24,6 @@ public sealed record ManagedClient(Guid DeviceId, Guid? SessionId, string? Addre
 /// A null limit means automatic admission. HostAddress may be unknown until DHCP completes.</summary>
 public sealed record ManagedStatus(string State, int? Limit, int ClientCount,
     IReadOnlyList<ManagedClient> Devices, int ConnectionErrors, int CloseErrors, string? HostAddress);
+
+/// <summary>Shutdown outcome. When TimedOut is true, outstanding cleanup still holds the ownership lease.</summary>
+public sealed record HotspotTermination(string Reason, bool TimedOut, int ConnectionErrors, int CloseErrors);
