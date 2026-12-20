@@ -60,7 +60,12 @@ public class PublisherLifecycleTests
     private sealed class Request(Task<ILink> acquire) : IIncomingRequest
     {
         public string Id => "A";
-        public Task<ILink> AcquireAsync(CancellationToken token) => acquire;
+        public CancellationToken AcquisitionToken { get; private set; }
+        public Task<ILink> AcquireAsync(CancellationToken token)
+        {
+            AcquisitionToken = token;
+            return acquire; // Simulate a driver that ignores cancellation.
+        }
         public bool Disposed;
         public void Dispose() => Disposed = true;
     }
@@ -130,6 +135,42 @@ public class PublisherLifecycleTests
         await b.Lease.Released.Task.WaitAsync(Deadline);
         Assert.True(request.Disposed);
         Assert.Equal(1, late.Closes);
+    }
+
+    [Fact]
+    public async Task AcquisitionWatchdogStopsOwnerAndRetainsLeaseThroughLateClose()
+    {
+        var b = new Backend();
+        await using var owner = await ManagedHotspot.StartCoreAsync(b, b.Lease, "test", "fixture-only",
+            null, CancellationToken.None, shutdownTimeout: TimeSpan.FromMilliseconds(80),
+            acquisitionTimeout: TimeSpan.FromMilliseconds(50));
+        var source = new TaskCompletionSource<ILink>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var request = new Request(source.Task);
+        var pending = b.Requested(() => request);
+        bool heldDuringClose = false;
+        var late = new Link { DuringClose = () => heldDuringClose = !b.Lease.Released.Task.IsCompleted };
+        try
+        {
+            // Only the watchdog can initiate shutdown. Allow its five-second cancellation grace.
+            await b.StopCalled.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.True(request.AcquisitionToken.IsCancellationRequested);
+            var result = await owner.Termination.WaitAsync(Deadline);
+            Assert.True(result.TimedOut);
+            Assert.Equal("stop_failed", result.Reason);
+            Assert.Equal(result.Reason, await owner.Completion.WaitAsync(Deadline));
+            Assert.False(pending.IsCompleted);
+            Assert.False(request.Disposed);
+            Assert.False(b.Disposed);
+            Assert.False(b.Lease.Released.Task.IsCompleted);
+        }
+        finally { source.SetResult(late); }
+
+        await pending.WaitAsync(Deadline);
+        await b.Lease.Released.Task.WaitAsync(Deadline);
+        Assert.True(heldDuringClose);
+        Assert.Equal(1, late.Closes);
+        Assert.True(request.Disposed);
+        Assert.True(b.Disposed);
     }
 
     [Fact]
