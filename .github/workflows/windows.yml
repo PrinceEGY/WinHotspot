@@ -14,33 +14,44 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: |
             8.0.x
             10.0.x
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
+      - name: Check release version
+        id: metadata
+        shell: pwsh
+        run: |
+          $version = dotnet msbuild src/WinHotspot -getProperty:Version
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a numeric release version' }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne "v$version") {
+            throw "Expected tag v$version"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
       - name: Build, test and verify local package and simulated CLI
         shell: pwsh
         run: ./verify.ps1
-      - name: Prepare release archives without publishing
-        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+      - name: Stage and test release packages without publishing
         shell: pwsh
         run: |
-          if ($env:GITHUB_REF_TYPE -eq 'tag') {
-            $expected = 'v' + (dotnet msbuild src/WinHotspot -getProperty:Version)
-            if ($env:GITHUB_REF_NAME -ne $expected) { throw "Expected tag $expected" }
-          }
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install build twine
           ./pack-release.ps1
-      - uses: actions/upload-artifact@v4
+          python -m twine check --strict 'artifacts/release/*/*.whl' 'artifacts/release/*/*.tar.gz'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         with:
-          name: WinHotspot-${{ github.sha }}
-          path: artifacts/release/*
+          name: WinHotspot-${{ steps.metadata.outputs.version }}-${{ github.sha }}
+          path: artifacts/release/${{ steps.metadata.outputs.version }}/
           if-no-files-found: error
+          compression-level: 0
