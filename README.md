@@ -2,7 +2,7 @@
 
 **Host an offline Wi-Fi network on Windows and manage each phone’s connection from your app.** WinHotspot uses Wi-Fi Direct legacy mode so ordinary phones can join with an SSID and passphrase. Use the C# library or run the standalone CLI from Python, PowerShell or any language with subprocess support.
 
-**Preview.** Two-phone isolation, physical slot recovery and cross-adapter behavior still need [hardware validation](docs/validation.md). Use application authentication for local services. A cooldown can only react to connection requests.
+**Preview.** [Two-phone transfer tests](docs/compatibility.md#two-phone-transfer-test) covered one adapter and driver. Physical slot recovery and cross-adapter behavior still need [hardware validation](docs/validation.md). Use application authentication for local services. A cooldown can only react to connection requests.
 
 WinHotspot is for local workflows where devices take turns. A kiosk, for example, can accept an upload, give the phone five seconds to display a confirmation, then release its connection and apply a 30-second reconnect cooldown. Your app chooses the policy. WinHotspot tracks the connection, handles retries and runs the timers.
 

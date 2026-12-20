@@ -11,7 +11,7 @@
 - Lower the library SDK target to Windows 19041. Verify .NET 8 and .NET 10 consumers.
 - Add an asyncio client, Node.js simulation, bounded PowerShell cleanup and Windows artifact staging.
 
-Hardware behavior remains unverified. See [compatibility](docs/compatibility.md).
+Two-phone transfer testing covered one Intel AC 3165 configuration. See [compatibility](docs/compatibility.md).
 
 ## 0.1.0-preview.4
 

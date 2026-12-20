@@ -4,14 +4,32 @@
 |---|---|---|
 | .NET 8, Windows SDK 19041 | Local package restore and validation | Pending |
 | .NET 10, Windows SDK 26100 | Same package, controller and fake publisher tests | Pending |
-| Windows x64 self-contained CLI | JSONL smoke suite and subprocess examples | Pending |
+| Windows x64 self-contained CLI | JSONL smoke suite and subprocess examples | Two phones on Intel AC 3165, see below |
 | Windows x64 framework-dependent CLI | Requires .NET 10, local discovery and simulation | Pending |
 | Windows ARM64 self-contained CLI | Cross-published on x64 | Pending |
 | Full-trust MSIX and AppContainer | No packaging test | Pending |
 
 The runtime floor is Windows build 19041. It is a project target, not a support claim for every Windows release or driver. The WinRT adapter is isolated behind an internal publisher backend. Automated checks never exercise that adapter. Desktop hosts are the primary deployment target. AppContainer restrictions on the global event can prevent startup even with networking capabilities.
 
-A historical single-phone Intel AC 3165 experiment motivated acquiring and closing blocked retries. It provides no two-phone, physical capacity or contemporary driver guarantee. Record new evidence using the [manual checklist](validation.md).
+## Two-phone transfer test
+
+On 2026-12-20, the self-contained x64 CLI at `a0d9af5` ran on Windows build 26200 with an Intel Dual Band Wireless-AC 3165, driver 19.51.50.2. A Galaxy S22 Ultra and Galaxy S24 Ultra joined with a software limit of two. Exact phone OS builds were not recorded. A separate read-only capacity probe on this PC returned 10 Mobile AP clients. Only two simultaneous clients were exercised.
+
+Both phone browsers repeatedly fetched 64 KiB HTTP responses over the local network. Each verified length and checksum, then echoed a per-response token in the next request after a 150 ms delay. The table counts acknowledgments from the other phone in the first 10 seconds after each disconnect or the full 12 seconds of the block. Gaps are the largest browser-reported intervals between successful downloads in each window.
+
+| Target and action | Other phone acknowledgments | Other phone failed requests | Largest gap on other phone |
+|---|---:|---:|---:|
+| A disconnect | 56 | 0 | 219 ms |
+| B disconnect | 51 | 0 | 265 ms |
+| A disconnect | 56 | 0 | 201 ms |
+| B disconnect | 32 | 0 | 1,278 ms |
+| A block for 12 seconds | 69 | 0 | 199 ms |
+| B disconnect | 52 | 0 | 279 ms |
+| A disconnect | 56 | 0 | 200 ms |
+
+A and B identify the first and second phones to join. The other phone kept its session in all seven windows. A 14-second comparison interval with no command had gaps up to 265 ms. The cause of the 1,278 ms gap is unknown. Each ordinary disconnect interrupted the target's transfers for roughly 2.4–3.8 seconds between successful downloads and produced a new session. Shutdown reported zero connection and close errors.
+
+The temporary endpoint accepted traffic only from currently tracked addresses. This test measures continuity on the other phone. It cannot establish whether packets crossed during a blocked retry, prove radio disassociation, or measure physical slot recovery. Repeat using the [manual checklist](validation.md) before generalizing to other configurations.
 
 ## CLI deployment
 
