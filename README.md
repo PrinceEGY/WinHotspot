@@ -2,9 +2,10 @@
 
 **Host an offline Wi-Fi network on Windows and manage each phone’s connection from your app.** WinHotspot uses Wi-Fi Direct legacy mode so ordinary phones can join with an SSID and passphrase. Use the C# library or run the standalone CLI from Python, PowerShell or any language with subprocess support.
 
-**Preview.** [Two-phone transfer tests](docs/compatibility.md#two-phone-transfer-test) covered one adapter and driver. Physical slot recovery and cross-adapter behavior still need [hardware validation](docs/validation.md). Use application authentication for local services. A cooldown can only react to connection requests.
+Your app decides when a phone has finished its turn. WinHotspot tracks the connection, runs the timers and handles reconnect attempts.
 
-WinHotspot is for local workflows where devices take turns. A kiosk, for example, can accept an upload, give the phone five seconds to display a confirmation, then release its connection and apply a 30-second reconnect cooldown. Your app chooses the policy. WinHotspot tracks the connection, handles retries and runs the timers.
+- **Upload kiosk.** After the kiosk saves a file, give the phone five seconds to display a confirmation, then close its connection and apply a 30-second reconnect cooldown.
+- **School lab attendance.** Students join the instructor’s offline network and sign in through your attendance app. Once the app verifies a student’s identity and records the check-in, it can ask WinHotspot to disconnect that phone while classmates finish signing in.
 
 ## What WinHotspot adds to native Wi-Fi Direct
 
@@ -102,6 +103,8 @@ See the [v1 protocol](docs/protocol.md) for fields, error codes and migration. `
 ## Windows requirements and testing
 
 WinHotspot targets Windows build 19041 or later and requires a compatible Wi-Fi Direct adapter and driver. See [host permissions](docs/nuget.md). Windows gives Mobile Hotspot priority. Turn it off before hosting. WinHotspot checks for visible conflicts and never changes Windows tethering settings.
+
+**Preview.** [Two-phone transfer tests](docs/compatibility.md#two-phone-transfer-test) covered one adapter and driver. Physical slot recovery and cross-adapter behavior still need [hardware validation](docs/validation.md). Use application authentication for local services. A cooldown can only react to connection requests.
 
 Run `./verify.ps1` with PowerShell 7.3+, the .NET 10 SDK and Python 3.9+ to build, test, pack and check the examples without changing network settings. Use `-Python PATH` to select an interpreter. See the [compatibility matrix](docs/compatibility.md), [changelog](CHANGELOG.md) and [security guidance](SECURITY.md).
 
