@@ -2,6 +2,8 @@
 
 **Host an offline Wi-Fi network on Windows and manage each device’s connection from your app.** WinHotspot uses Wi-Fi Direct legacy mode so ordinary Wi-Fi devices can join with an SSID and passphrase. Use the C# library or run the standalone CLI from Python, PowerShell or any language with subprocess support.
 
+I built WinHotspot because I couldn’t disconnect or temporarily block individual devices on my Windows hotspot.
+
 Your app decides when a device has finished its turn. WinHotspot tracks the connection, runs the timers and handles reconnect attempts.
 
 - **Upload kiosk.** After the kiosk saves a file, give the phone five seconds to display a confirmation, then close its connection and apply a 30-second reconnect cooldown.
@@ -18,7 +20,7 @@ Your app decides when a device has finished its turn. WinHotspot tracks the conn
 | List clients tracked by the owner | ✅ | ❌ | ✅ |
 | Look up a unique session ID by IP address | ✅ | ❌ | ❌ |
 | Schedule a disconnect after a grace period | ✅ | ❌ | ❌ |
-| Reactively close retries during a cooldown | ✅ | ❌ | ❌ |
+| Temporarily block individual devices | ✅ | ❌ | ❌ |
 | Change the software client limit while running | ✅ | ❌ | ❌ |
 | Control the hotspot from scripts using a JSON CLI | ✅ | ❌ | ❌ |
 | Share an Internet connection | ❌ | ❌ | ✅ |
