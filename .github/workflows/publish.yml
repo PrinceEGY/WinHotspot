@@ -1,0 +1,76 @@
+name: Publish reviewed packages
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published GitHub Release tag (vX.Y.Z)
+        type: string
+        required: true
+      manifest_sha256:
+        description: SHA-256 of SHA256SUMS.txt from the verified tag build
+        type: string
+        required: true
+      target:
+        description: Package registry
+        type: choice
+        options: [nuget, pypi]
+        required: true
+
+permissions: {}
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: ${{ inputs.target }}
+    concurrency: publish-${{ inputs.target }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # Never check out or execute code from the release tag in this job.
+      - name: Verify published release assets against the approved manifest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          DIGEST: ${{ inputs.manifest_sha256 }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$DIGEST" =~ ^[a-fA-F0-9]{64}$ ]]
+          [[ "$(gh release view "$TAG" --json isDraft,isPrerelease --jq '(.isDraft or .isPrerelease)')" == false ]]
+          version=${TAG#v}
+          case "$TARGET" in
+            nuget) files=("WinHotspot.$version.nupkg" "WinHotspot.$version.snupkg") ;;
+            pypi) files=("winhotspot-$version-py3-none-any.whl" "winhotspot-$version.tar.gz") ;;
+            *) exit 1 ;;
+          esac
+          gh release download "$TAG" --pattern SHA256SUMS.txt
+          echo "$DIGEST  SHA256SUMS.txt" | sha256sum --check
+          mkdir dist
+          for file in "${files[@]}"; do
+            expected=$(awk -v name="$file" '{sub(/\r$/, "")} $2==name {print $1}' SHA256SUMS.txt)
+            [[ "$expected" =~ ^[a-fA-F0-9]{64}$ ]]
+            gh release download "$TAG" --pattern "$file" --dir dist
+            echo "$expected  dist/$file" | sha256sum --check
+          done
+      - name: Authenticate to NuGet
+        if: inputs.target == 'nuget'
+        id: login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: ${{ secrets.NUGET_USER }}
+      - name: Publish NuGet package and symbols
+        if: inputs.target == 'nuget'
+        env:
+          NUGET_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: dotnet nuget push dist/*.nupkg --api-key "$NUGET_KEY" --source https://api.nuget.org/v3/index.json
+      - name: Publish Python wheel and source
+        if: inputs.target == 'pypi'
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist/

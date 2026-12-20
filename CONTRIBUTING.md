@@ -16,9 +16,9 @@ Keep automated tests hardware-free. Use fake links or `session --simulate`. Live
 | [Library root](src/WinHotspot) | Shared validation, ownership lease, exception type and NuGet metadata |
 | [CLI](src/WinHotspot.Cli) | Command dispatch, help and discovery, JSON framing, error mapping and simulation |
 | [Tests](tests) | .NET lifecycle and controller tests, plus Python checks against the published EXE |
-| [Examples](examples) | A standalone C# package consumer and Python and PowerShell subprocess clients |
+| [Examples](examples) | A standalone C# package consumer and Python, PowerShell and Node.js subprocess clients |
 
-The Python distribution uses [pyproject.toml](pyproject.toml) to package only the [asyncio client](examples/winhotspot.py). Its development version is independent from the CLI version. Keep the copyable module dependency-free. After packaging changes, run the [clean environment example](docs/python.md#first-run-without-wi-fi) to exercise the installed client.
+The Python distribution uses [pyproject.toml](pyproject.toml) to package only the [asyncio client](examples/winhotspot.py). Its release version matches the library and CLI. Keep the copyable module dependency-free. After packaging changes, run the [clean environment example](docs/python.md#first-run-without-wi-fi) to exercise the installed client.
 
 Keep radio and policy decisions in the library. The CLI calls the same API as other clients. Its simulator uses the internal `ILink` boundary and a manual clock so tests run the real controller. Keep those testing hooks out of the public API.
 
@@ -39,6 +39,4 @@ When changing the package version in [Directory.Build.props](Directory.Build.pro
 
 ## Release preparation
 
-Run verification in a clean Windows checkout. Then run `./pack-release.ps1` to stage the tested self-contained x64 CLI, a framework-dependent x64 CLI, a cross-published ARM64 build, NuGet package, symbols and SHA-256 manifest under `artifacts/release`. ARM64 needs separate runtime testing. Keep hardware checks opt-in.
-
-The Windows workflow verifies pull requests and main. A manual dispatch or version-matched v-prefixed tag also stages downloadable workflow artifacts. It has read-only repository permissions and cannot publish a GitHub Release or push a NuGet package. Check the exact tag, changelog, package, notices, checksums and compatibility evidence before distribution. Use trusted publishing and an approved release environment for future NuGet uploads.
+Follow the [release checklist](docs/releasing.md) for the local rehearsal, tag build, GitHub Release and optional registry uploads. Windows CI tests the staged packages on pull requests and main. Only manual runs and matching version tags produce downloadable artifacts. Registry publication requires a separate manual workflow and trusted publisher setup.
