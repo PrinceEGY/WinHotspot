@@ -105,8 +105,11 @@ for raw in sys.stdin:
         sys.stdout.flush()
         sys.exit(4)
 
-    if mode == "oversized_first" and launch == 1:
-        emit({"v": 1, "ok": True, "data": {"blob": "x" * 2048}})
+    if mode in ("oversized_first", "oversized_stubborn") and launch == 1:
+        # Exceed the pipe buffer as well as the configured line limit.
+        emit({"v": 1, "ok": True, "data": {"blob": "x" * (4 * 1024 * 1024)}})
+        if mode == "oversized_stubborn":
+            time.sleep(30)
         continue
 
     if mode == "large_ok":
@@ -221,15 +224,29 @@ class FakeChildClientTests(unittest.IsolatedAsyncioTestCase):
             "oversized_first",
             state_name="oversized.txt",
             max_line_bytes=512,
+            close_timeout=5.0,
         ) as client:
-            first_pid = client.pid
+            first = client._proc
             with self.assertRaises(HotspotResponseTooLargeError):
                 await client.status()
             self.assertFalse(client.is_running)
+            self.assertEqual(first.returncode, 0)
+            self.assertTrue(first.stdout.at_eof())
 
             recovered = await client.start("Demo", "fixture-only")
             self.assertEqual(recovered["launch"], 2)
-            self.assertNotEqual(recovered["pid"], first_pid)
+            self.assertNotEqual(recovered["pid"], first.pid)
+
+    async def test_oversized_reply_preserves_error_after_forced_exit(self) -> None:
+        async with self._client(
+            "oversized_stubborn", max_line_bytes=512, close_timeout=0.2
+        ) as client:
+            first = client._proc
+            with self.assertRaises(HotspotResponseTooLargeError):
+                await client.status()
+            self.assertIsNotNone(first.returncode)
+            self.assertTrue(first.stdout.at_eof())
+            self.assertFalse(client.is_running)
 
     async def test_timeout_discards_child_and_recovers(self) -> None:
         async with self._client(

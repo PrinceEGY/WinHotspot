@@ -164,20 +164,35 @@ class WinHotspotClient:
             self._closed = True
             await self._discard()
 
+    @staticmethod
+    async def _drain_and_wait(proc):
+        # A paused stdout reader can prevent wait() from observing pipe closure,
+        # even after kill(). Discard the remaining bytes without buffering a line.
+        try:
+            while await proc.stdout.read(65536):
+                pass
+        except OSError:
+            pass  # The pipe may already be broken.
+        return await proc.wait()
+
     async def _discard(self):
         proc, self._proc = self._proc, None
         if proc is None:
             return None
         proc.stdin.close()
         try:
-            return await asyncio.wait_for(proc.wait(), self._close_timeout)
+            return await asyncio.wait_for(self._drain_and_wait(proc), self._close_timeout)
         except (asyncio.TimeoutError, asyncio.CancelledError) as exc:
             if proc.returncode is None:
                 try:
                     proc.kill()
                 except ProcessLookupError:
                     pass
-            result = await asyncio.wait_for(proc.wait(), 5)
+            try:
+                result = await asyncio.wait_for(self._drain_and_wait(proc), 5)
+            except asyncio.TimeoutError:
+                # Preserve the original exchange failure or cancellation.
+                result = proc.returncode
             if isinstance(exc, asyncio.CancelledError):
                 raise
             return result
