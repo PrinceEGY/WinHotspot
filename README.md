@@ -1,8 +1,8 @@
 # WinHotspot
 
-**Host an offline Wi-Fi network on Windows and manage each phone’s connection from your app.** WinHotspot uses Wi-Fi Direct legacy mode so ordinary phones can join with an SSID and passphrase. Use the C# library or run the standalone CLI from Python, PowerShell or any language with subprocess support.
+**Host an offline Wi-Fi network on Windows and manage each device’s connection from your app.** WinHotspot uses Wi-Fi Direct legacy mode so ordinary Wi-Fi devices can join with an SSID and passphrase. Use the C# library or run the standalone CLI from Python, PowerShell or any language with subprocess support.
 
-Your app decides when a phone has finished its turn. WinHotspot tracks the connection, runs the timers and handles reconnect attempts.
+Your app decides when a device has finished its turn. WinHotspot tracks the connection, runs the timers and handles reconnect attempts.
 
 - **Upload kiosk.** After the kiosk saves a file, give the phone five seconds to display a confirmation, then close its connection and apply a 30-second reconnect cooldown.
 - **School lab attendance.** Students join the instructor’s offline network and sign in through your attendance app. Once the app verifies a student’s identity and records the check-in, it can ask WinHotspot to disconnect that phone while classmates finish signing in.
@@ -27,9 +27,9 @@ Your app decides when a phone has finished its turn. WinHotspot tracks the conne
 
 ## What “block” actually does
 
-**A block is a reactive cooldown. A phone can still associate.** WinHotspot closes the current device handle. During the cooldown it acquires and closes handles for retries from the same Windows device identity. Simply ignoring a request proved insufficient in the original single-phone experiment.
+**A block is a reactive cooldown. A device can still associate.** WinHotspot closes the current device handle. During the cooldown it acquires and closes handles for retries from the same Windows device identity. Simply ignoring a request proved insufficient in the original single-phone experiment.
 
-- A retry can briefly consume a hardware slot. A successful command or a higher `retryCloses` count cannot confirm that the phone disconnected or that another phone can join.
+- A retry can briefly consume a hardware slot. A successful command or a higher `retryCloses` count cannot confirm that the device disconnected or that another client can join.
 - A changed device identity can bypass the cooldown. All policies expire when the publisher stops. Enforce authentication and access control in your application.
 - A positive `limit` caps newly admitted handles. Lowering it leaves current connections alone. Automatic (`null`) removes the software cap. Physical capacity remains unknown.
 - Each connection gets a new `sessionId`. A `deviceId` is scoped to one publisher and follows the Windows device identity. Capture the session ID while handling a request. Never target a later connection by reusing the old IP.
@@ -69,7 +69,7 @@ Use `help <operation> --json` to inspect one request schema offline. For startup
 
 Reference [the library project](src/WinHotspot/WinHotspot.csproj) or build a local NuGet package with `dotnet pack src/WinHotspot -c Release -o artifacts/packages`. Target `net8.0-windows10.0.19041.0` or a compatible later .NET version. See the [package quickstart](docs/nuget.md) and [sample consumer](examples/Consumer/Program.cs).
 
-In a live managed session, pass the existing owner to application code. This schedules the kiosk policy above. A missing or ambiguous address, incomplete endpoint information and a stale session raise `HotspotException`. Skip the operation on failure. Resolving the IP again later could identify another phone.
+In a live managed session, pass the existing owner to application code. This schedules the kiosk policy above. A missing or ambiguous address, incomplete endpoint information and a stale session raise `HotspotException`. Skip the operation on failure. Resolving the IP again later could identify another device.
 
 ```csharp
 using WinHotspot;
