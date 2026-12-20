@@ -56,7 +56,7 @@ Every request requires numeric `v` equal to 1 and a case-sensitive `op`. Unknown
 |---|---|---|
 | start | ssid, passphrase, optional limit | Start autonomous legacy AP |
 | status | | Snapshot |
-| lookup | address | Only a unique active match returns sessionId |
+| lookup | address | Returns sessionId only for one match with stable membership and two consistent readings of all active endpoints. Reads are sequential, so capture the ID immediately and skip the mutation on no_unique_client. |
 | disconnect | sessionId | Close once, clear schedule, allow rejoining |
 | block | sessionId, seconds | Close the current handle and attempt to close each retry during the cooldown |
 | schedule | sessionId, graceSeconds, optional blockSeconds | Release after grace, then optionally block |

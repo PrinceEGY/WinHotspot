@@ -332,16 +332,15 @@ public sealed class PeerController
         Tick();
         var snapshot = Observe();
         var matches = snapshot.Endpoints.Where(e => e.Address == target).ToArray();
-        if (matches.Length == 1 && snapshot.Endpoints.All(e => e.Address != null))
+        // DHCP can change an unrelated link without changing membership. Confirm the
+        // whole observation outside the lock before accepting the captured session.
+        if (matches.Length == 1 && snapshot.Endpoints.All(e => e.Address != null) &&
+            snapshot.Endpoints.All(e => Read(e.Link) == (e.Address, e.Local)))
         {
-            var match = matches[0];
-            if (Read(match.Link).Address == target)
+            lock (gate)
             {
-                lock (gate)
-                {
-                    Check();
-                    if (membership == snapshot.Version) return match.Session;
-                }
+                Check();
+                if (membership == snapshot.Version) return matches[0].Session;
             }
         }
         lock (gate) Check();

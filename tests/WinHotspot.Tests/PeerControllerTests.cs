@@ -316,6 +316,29 @@ public class PeerControllerTests
         Assert.Null(DirectLink.IPv4("fe80::1"));
     }
 
+    [Theory]
+    [InlineData("192.0.2.2")]
+    [InlineData("192.0.2.4")]
+    [InlineData(null)]
+    public async Task LookupRejectsChangesOnANonmatchingLink(string? nextAddress)
+    {
+        var p = New();
+        var a = await Join(p, "a", "192.0.2.2");
+        var b = await Join(p, "b", "192.0.2.3");
+        var session = p.Lookup(a.Address!);
+        b.Reading = () =>
+        {
+            b.Reading = null;
+            b.Address = nextAddress; // Changed after the first read captured the old address.
+        };
+
+        Assert.Equal("no_unique_client", Assert.Throws<HotspotException>(() => p.Lookup(a.Address!)).Code);
+        Assert.Equal(0, a.Closed + b.Closed);
+        b.Address = "192.0.2.3";
+        Assert.Equal(session, p.Lookup(a.Address!));
+        p.Stop();
+    }
+
     [Fact]
     public async Task ReconcileBeforeDelayedDeparture()
     {
