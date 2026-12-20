@@ -13,7 +13,21 @@ Use a Windows target such as `net8.0-windows10.0.19041.0` or `net10.0-windows10.
 </PropertyGroup>
 ```
 
-For a local build, run `dotnet pack src/WinHotspot -c Release -o artifacts/packages` from the repository root. Add that folder as a NuGet source and select the local prerelease of `WinHotspot` in your consuming project.
+To try a local build, run these commands in PowerShell 7.3+ from the repository root with the .NET 10 SDK installed. They create a fresh console project in a temporary directory and restore the local package. The default example validates input without using Windows networking.
+
+```powershell
+dotnet pack src/WinHotspot -c Release -o artifacts/packages
+$feed = (Resolve-Path ./artifacts/packages).Path
+$demo = [IO.Directory]::CreateTempSubdirectory('WinHotspotDemo-').FullName
+Copy-Item examples/Consumer/Consumer.csproj, examples/Consumer/Program.cs -Destination $demo
+$root = dotnet msbuild src/WinHotspot -getProperty:NuGetPackageRoot
+$refs = Get-ChildItem $root -Directory -Filter 'microsoft.*.ref' |
+    ForEach-Object { '--source'; $_.FullName }
+dotnet restore $demo --source $feed @refs --packages "$demo/packages"
+dotnet run --project $demo --no-restore
+```
+
+Expect a line ending in `Validation passed.` In your own Windows project, add a `PackageReference` to the same version of `WinHotspot` and include the local feed in your restore sources. Error NU1202 usually means the target lacks the Windows SDK version above.
 
 ## Check for conflicts
 
@@ -46,19 +60,32 @@ static async Task<string> HostAsync(string secret, CancellationToken stop)
 
 Capture `owner.Clients.Lookup(remoteAddress)` while the connection is current. Use its ID with `Disconnect`, `Block` or `Schedule`. An IP can be reassigned. A block closes handles reactively and cannot prevent association, guarantee capacity or replace application authentication. The software limit only controls admission of new handles. Turn off Windows Mobile Hotspot before starting a publisher.
 
-Catch `HotspotException` for validation and policy failures. Inspect `Code` programmatically. Handle cancellation, timeouts and Windows exceptions separately.
+Catch `HotspotException` for validation and policy failures. Inspect `Code` programmatically. Handle cancellation, timeouts and Windows exceptions separately. To stop by choice, cancel the owner's token or await `owner.DisposeAsync()` before awaiting `Termination`. Waiting for termination alone keeps a healthy owner running.
 
 ## Safe operations
 
 Lookup accepts canonical IPv4 and IPv4-mapped addresses. It fails if any admitted endpoint is unknown, membership changes or no unique current match exists. Skip the action on failure. A lookup cannot authenticate the caller. For delayed cancellation keep both IDs from the original decision.
 
 ```csharp
-Guid policy = owner.Clients.SchedulePolicy(sessionId, graceSeconds: 5, blockSeconds: 30);
-// If the application later reverses this decision
-owner.Clients.CancelPolicy(deviceId, policy);
+static (Guid DeviceId, Guid PolicyId)? ScheduleRelease(ManagedHotspot owner, string remoteAddress)
+{
+    var clients = owner.Clients;
+    try
+    {
+        var session = clients.Lookup(remoteAddress);
+        var device = clients.Status().Devices.SingleOrDefault(d => d.SessionId == session);
+        if (device is null) return null; // The phone left during the lookup.
+        var policy = clients.SchedulePolicy(session, graceSeconds: 5, blockSeconds: 30);
+        return (device.DeviceId, policy);
+    }
+    catch (HotspotException e) when (e.Code is "no_unique_client" or "stale_session")
+    {
+        return null; // Skip this action. The address may already have a new owner.
+    }
+}
 ```
 
-Cancellation by policy ID raises `stale_policy` if another policy replaced it. An idle record can be evicted and return `unknown_device`. The older `Unblock(deviceId)` intentionally clears any active policy.
+If the method returns a pair, save it with the same publisher. Later, use `owner.Clients.CancelPolicy(pair.DeviceId, pair.PolicyId)` to reverse just that decision. An expired or replaced policy raises `stale_policy`. An evicted idle record returns `unknown_device`. The older `Unblock(deviceId)` intentionally clears any active policy.
 
 Controller methods synchronize state internally. Endpoint reads and closes can synchronously call Windows. Avoid using them on a latency-sensitive UI thread. The change waiter coalesces notifications and wakes on stop. Countdown changes, DHCP updates and passive block expiry require a fresh snapshot.
 

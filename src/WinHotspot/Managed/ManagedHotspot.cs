@@ -68,7 +68,16 @@ public sealed class ManagedHotspot : IAsyncDisposable
         catch (NetworkInformationException) { return null; }
     }
 
-    /// <summary>The cancellation token controls the entire session, including startup.</summary>
+    /// <summary>Start a live offline Wi-Fi Direct access point and wait for the publisher to start.</summary>
+    /// <param name="ssid">Network name of 1–32 UTF-8 bytes, excluding control characters and all-whitespace names.</param>
+    /// <param name="passphrase">Secret of 8–63 printable ASCII characters. Keep it out of logs.</param>
+    /// <param name="limit">Positive software admission limit, or null to leave capacity to Windows.</param>
+    /// <param name="cancellationToken">Cancelling during startup interrupts the wait. Cancelling later stops the owner.</param>
+    /// <returns>The live owner. Keep it alive and use <c>await using</c> to stop it on scope exit.</returns>
+    /// <exception cref="HotspotException">Invalid settings, a visible conflict, unavailable API or failed publisher.</exception>
+    /// <exception cref="OperationCanceledException">Cancellation was requested before startup completed.</exception>
+    /// <exception cref="TimeoutException">The publisher did not signal readiness within 30 seconds.</exception>
+    /// <remarks>Startup can also raise native Windows exceptions. Readiness does not imply an assigned host address.</remarks>
     public static async Task<ManagedHotspot> StartAsync(string ssid, string passphrase,
         int? limit = null, CancellationToken cancellationToken = default)
     {

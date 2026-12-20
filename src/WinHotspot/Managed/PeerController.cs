@@ -49,6 +49,9 @@ public sealed class PeerController
 
     /// <summary>Wait for a managed connection or policy change since a snapshot, then refresh Status.
     /// Does not signal DHCP changes, countdown ticks or passive cooldown expiry. Returns immediately on stop.</summary>
+    /// <param name="afterRevision">The <see cref="ManagedStatus.Revision"/> from the last snapshot.</param>
+    /// <param name="cancellationToken">Cancels this wait only. The publisher keeps running.</param>
+    /// <returns>The current revision. Changes can be coalesced. Stop waiting when the snapshot state is closed.</returns>
     public Task<long> WaitForChangeAsync(long afterRevision, CancellationToken cancellationToken = default)
     {
         lock (gate)
@@ -117,7 +120,9 @@ public sealed class PeerController
         if (stopped) throw new HotspotException("closed", "Session is closed.");
     }
 
-    /// <summary>Null leaves capacity to the adapter. Lowering the limit preserves existing links.</summary>
+    /// <summary>Change the admission limit immediately without restarting or evicting existing clients.</summary>
+    /// <param name="value">Positive handle count, or null to remove the software limit.</param>
+    /// <exception cref="HotspotException">The limit is not positive or the controller has closed.</exception>
     public void SetLimit(int? value)
     {
         if (value is <= 0) throw new HotspotException("invalid_argument", "Limit must be positive or automatic.");
@@ -297,6 +302,10 @@ public sealed class PeerController
     }
 
     /// <summary>Resolve only a unique active address. Retain the returned session ID for subsequent commands.</summary>
+    /// <param name="address">Current canonical IPv4 address, optionally prefixed with <c>::ffff:</c>.</param>
+    /// <returns>The current session ID. A reconnect invalidates it.</returns>
+    /// <exception cref="HotspotException">Check <see cref="HotspotException.Code"/> for invalid_argument,
+    /// no_unique_client or closed. Skip the mutation when the address cannot be correlated safely.</exception>
     public Guid Lookup(string address) => Lookup(ParseAddress(address));
 
     internal static IPAddress ParseAddress(string address)
@@ -312,6 +321,10 @@ public sealed class PeerController
     }
 
     /// <summary>Resolve a current IPv4 endpoint. Fails closed during membership changes or incomplete DHCP.</summary>
+    /// <param name="address">Current IPv4 or IPv4-mapped peer address from the application connection.</param>
+    /// <returns>The session ID to capture before starting delayed work.</returns>
+    /// <exception cref="ArgumentNullException">The address is null.</exception>
+    /// <exception cref="HotspotException">The address is unsupported, lookup is inconclusive or the controller has closed.</exception>
     public Guid Lookup(IPAddress address)
     {
         ArgumentNullException.ThrowIfNull(address);
@@ -335,14 +348,23 @@ public sealed class PeerController
         throw new HotspotException("no_unique_client", "Address is missing, changing or ambiguous.");
     }
 
-    /// <summary>Disconnect immediately and cancel any scheduled release.</summary>
+    /// <summary>Close the current handle and cancel any scheduled release. The phone may rejoin immediately.</summary>
+    /// <param name="sessionId">Active connection ID captured at lookup time.</param>
+    /// <exception cref="HotspotException">The session is stale or the controller has closed.</exception>
     public void Disconnect(Guid sessionId) => Release(sessionId, 0);
 
     /// <summary>Close this connection and reactively close retries for 1–86400 seconds.
     /// A phone may still associate briefly and occupy an adapter slot.</summary>
+    /// <param name="sessionId">Active connection ID. This replaces any pending schedule.</param>
+    /// <param name="seconds">Cooldown duration from 1 to 86400 seconds.</param>
+    /// <exception cref="HotspotException">Invalid duration, stale session or closed controller.</exception>
     public void Block(Guid sessionId, int seconds) => BlockPolicy(sessionId, seconds);
 
     /// <summary>Apply a reactive block and return its ID for conditional cancellation.</summary>
+    /// <param name="sessionId">Active connection ID. Capture its device ID before blocking.</param>
+    /// <param name="seconds">Cooldown duration from 1 to 86400 seconds.</param>
+    /// <returns>The policy ID for <see cref="CancelPolicy"/>.</returns>
+    /// <exception cref="HotspotException">Invalid duration, stale session or closed controller.</exception>
     public Guid BlockPolicy(Guid sessionId, int seconds)
     {
         Duration(seconds);
@@ -370,10 +392,19 @@ public sealed class PeerController
     }
 
     /// <summary>Bind a policy to this device through early departure and rejoin. Zero block seconds just disconnects.</summary>
+    /// <param name="sessionId">Active connection ID at the time of scheduling.</param>
+    /// <param name="graceSeconds">Delay before release from 1 to 86400 seconds.</param>
+    /// <param name="blockSeconds">Reactive cooldown after release from 0 to 86400 seconds.</param>
+    /// <exception cref="HotspotException">Invalid duration, stale session, existing schedule or closed controller.</exception>
     public void Schedule(Guid sessionId, int graceSeconds, int blockSeconds = 0) =>
         SchedulePolicy(sessionId, graceSeconds, blockSeconds);
 
     /// <summary>Schedule a release and return its ID. It survives the transition from grace to cooldown.</summary>
+    /// <param name="sessionId">Active connection ID. The schedule follows the device across reconnects.</param>
+    /// <param name="graceSeconds">Delay before release from 1 to 86400 seconds.</param>
+    /// <param name="blockSeconds">Reactive cooldown after release from 0 to 86400 seconds.</param>
+    /// <returns>The policy ID for <see cref="CancelPolicy"/>.</returns>
+    /// <exception cref="HotspotException">Invalid duration, stale session, existing schedule or closed controller.</exception>
     public Guid SchedulePolicy(Guid sessionId, int graceSeconds, int blockSeconds = 0)
     {
         Duration(graceSeconds);
@@ -393,9 +424,14 @@ public sealed class PeerController
     }
 
     /// <summary>Clear a block or cancel a pending release by the publisher-local device ID.</summary>
+    /// <param name="deviceId">Device whose current policy to clear unconditionally. For delayed actions use <see cref="CancelPolicy"/>.</param>
+    /// <exception cref="HotspotException">The device is unknown or the controller has closed.</exception>
     public void Unblock(Guid deviceId) => ClearPolicy(deviceId, null);
 
     /// <summary>Cancel only the specified active policy. An expired or replaced policy raises stale_policy.</summary>
+    /// <param name="deviceId">Device ID from the same publisher, even if the device has since left.</param>
+    /// <param name="policyId">Value returned by <see cref="BlockPolicy"/> or <see cref="SchedulePolicy"/>.</param>
+    /// <exception cref="HotspotException">The policy is stale, the device is unknown or the controller has closed.</exception>
     public void CancelPolicy(Guid deviceId, Guid policyId) => ClearPolicy(deviceId, policyId);
 
     private void ClearPolicy(Guid deviceId, Guid? expected)
@@ -483,6 +519,8 @@ public sealed class PeerController
     }
 
     /// <summary>Refresh addresses and report current connections, pending policies and close errors.</summary>
+    /// <returns>A point-in-time snapshot. Use its revision with <see cref="WaitForChangeAsync"/>.</returns>
+    /// <remarks>Processes due releases and can synchronously read native endpoints. Run off the UI thread.</remarks>
     public ManagedStatus Status()
     {
         Tick();
