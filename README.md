@@ -41,6 +41,7 @@ From the repository root on Windows, use the .NET 10 SDK to build a self-contain
 dotnet publish src/WinHotspot.Cli -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -o artifacts/win-x64
 $cli = './artifacts/win-x64/WinHotspot.Cli.exe'
 & $cli help
+& $cli help schedule
 & $cli describe
 ```
 
@@ -58,6 +59,8 @@ This PowerShell example simulates two phones competing for one slot. The passphr
 ```
 
 Read `data.clientCount` and `data.devices` after each request. B's first attempt leaves A connected. Once A leaves, B's next attempt succeeds. Each response describes the controller's state.
+
+Use `help <operation> --json` to inspect one request schema offline. For startup issues, rejected requests and recovery, see [troubleshooting](docs/protocol.md#troubleshooting).
 
 ## Use it in an application
 

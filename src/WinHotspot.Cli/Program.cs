@@ -23,19 +23,20 @@ internal static class Program
         {
             if (cmd is "-h" or "--help") cmd = "help";
             bool simulate = positional is ["session", "--simulate"];
-            if (args.Length - positional.Length > 1 || (positional.Length > 1 && !simulate))
+            bool topic = cmd == "help" && positional.Length == 2;
+            if (args.Length - positional.Length > 1 || (positional.Length > 1 && !simulate && !topic))
                 throw Invalid();
 
             switch (cmd)
             {
-                case "help" when !UseJson: Help(); break;
-                case "help" or "describe": Reply(Contract); break;
+                case "help": Help(topic ? positional[1] : null); break;
+                case "describe": Reply(Contract); break;
                 case "capabilities": Reply(ManagedHotspot.Discover()); break;
                 case "session":
                     if (!Console.IsInputRedirected) throw Invalid("Session requires redirected stdin.");
                     await new Session(simulate).Run(cancel.Token);
                     break;
-                default: throw Invalid();
+                default: throw Invalid("Expected help, describe, capabilities or session. Send operations such as start and status over session stdin.");
             }
             return 0;
         }

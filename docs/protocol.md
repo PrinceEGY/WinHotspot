@@ -26,6 +26,18 @@ Branch on `ok` and `error.code`. Ignore unknown response fields. Ordinary exit c
 
 The four top-level commands are `help`, `describe`, `capabilities` and `session`. Use `describe` for the offline contract. The session operations `start`, `status` and `stop` require the same long-running owner process.
 
+Run `WinHotspot.Cli.exe help schedule` for a single operation. Add `--json` to receive its schema under `data`. This is the same object as `describe` returns under `data.schemas.operations.schedule`. The following PowerShell example inspects the contract and runs its complete offline example.
+
+```powershell
+$cli = './WinHotspot.Cli.exe'
+$contract = (& $cli describe | ConvertFrom-Json).data
+$contract.schemas.operations.schedule
+$contract.session.simulationExample | ForEach-Object { $_ | ConvertTo-Json -Compress } |
+    & $cli session --simulate
+```
+
+For automated callers, check `protocolVersion` before launching a session. The operation's `request` lists fields in addition to `v` and `op`. In `session.fields`, a trailing `?` marks optional keys. Omit the marker on the wire. Resolve `response` against `schemas.responses` and check `simulationOnly` before generating a request. Older v1 binaries may omit summaries, topic help and examples.
+
 `capabilities --json` reads `windowsVersion`, `managedPublisherApi`, `tetheringActive` and `directInterfaceActive`. The last two flags are nullable. True indicates observed tethering (including a transition) or an active Wi-Fi Direct interface with IPv4. Null means unknown. Startup rejects observed conflicts and can proceed when a check is inconclusive. Only a live start can confirm that the adapter and driver accept the publisher.
 
 The optional `reportedMaxMobileApClients` field is a positive integer or null. It reports the Windows `P2P Max Mobile AP Clients` value for a single WLAN interface. The probe runs the system `netsh wlan show wirelesscapabilities` with a three-second wait budget. Missing tools, restricted hosts, unrecognized output (including localized labels), multiple interfaces and zero or invalid counts produce null. Older executables may omit the field.
@@ -74,6 +86,21 @@ Pipe these lines to `session --simulate`. Only that mode accepts join (device st
 {"v":1,"op":"advance","seconds":5}
 {"v":1,"op":"stop"}
 ```
+
+## Troubleshooting
+
+| Symptom or code | How to respond |
+|---|---|
+| No response | Write and flush a complete line including LF. Check for EOF and a terminal error. Set a deadline and discard a timed-out pipe. |
+| `invalid_json`, `invalid_version` or `invalid_argument` | Send one UTF-8 object with numeric `v: 1`. Check case, required keys, types and size with `help <operation>` and `describe`. Never log the original line. |
+| `closed` or the hotspot disappears after start | Keep the same child and stdin open. A one-shot pipeline reaches EOF and shuts down the owner. |
+| `busy` | For an existing session, use `policy` to change the limit. For a new owner, check other owners and Windows hotspot conflicts. Wait for cleanup before retrying. |
+| `unsupported` or `access_denied` | Check Windows build, publisher availability, host permissions and packaging. A working desktop host can have different permissions from a packaged app. |
+| `no_unique_client` or `stale_session` | Skip the mutation. Capture a fresh session only on a new client event. Never look up the historical IP again for the old action. |
+| `scheduled`, `stale_policy` or `unknown_device` | Refresh status for display. Cancel only a known matching policy. Never drop a failed policy condition to force success. |
+| `publisher_failed`, `timeout`, `operation_failed` or `cancelled` | Check the owner outcome, process exit and cleanup. Do not replay a mutation. After `stop_failed`, native cleanup can still be running. |
+| Phone appears connected during a block | Retry closure is reactive. Check traffic independently and enforce authorization in your application. |
+| Numeric capacity is missing | A null or absent diagnostic leaves automatic admission available. See Discovery above. |
 
 ### Migrating from the prototype bridge
 

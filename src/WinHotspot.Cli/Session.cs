@@ -124,20 +124,20 @@ internal sealed class Session(bool simulated, Stream? input = null)
     private async Task<object> Execute(JsonElement q, string op, CancellationToken token)
     {
         string Str(string field) => q.GetProperty(field) is { ValueKind: JsonValueKind.String } value
-            ? value.GetString()! : throw Invalid();
-        Guid Id(string field) => Guid.TryParse(Str(field), out var id) ? id : throw Invalid();
+            ? value.GetString()! : throw Invalid($"'{field}' must be a string.");
+        Guid Id(string field) => Guid.TryParse(Str(field), out var id) ? id : throw Invalid($"'{field}' must be a UUID.");
         int Number(string field) => q.GetProperty(field) is { ValueKind: JsonValueKind.Number } value &&
-            value.TryGetInt32(out var number) ? number : throw Invalid();
+            value.TryGetInt32(out var number) ? number : throw Invalid($"'{field}' must be a 32-bit integer.");
         int? Limit()
         {
             if (!q.TryGetProperty("limit", out var value) || value.ValueKind == JsonValueKind.Null) return null;
             var limit = Number("limit");
-            return limit > 0 ? limit : throw Invalid();
+            return limit > 0 ? limit : throw Invalid("'limit' must be positive or null for automatic admission.");
         }
 
         if (op == "start")
         {
-            if (controller != null) throw new HotspotException("busy", "Session already started.");
+            if (controller != null) throw new HotspotException("busy", "Session already started. Use policy to change the limit.");
             var ssid = Str("ssid");
             var pass = Str("passphrase");
             Guard.Ssid(ssid);
@@ -151,7 +151,7 @@ internal sealed class Session(bool simulated, Stream? input = null)
             }
         }
 
-        var peers = controller ?? throw new HotspotException("closed", "Start the session first.");
+        var peers = controller ?? throw new HotspotException("closed", "Send start first in this same session process.");
         switch (op)
         {
             case "lookup": return new LookupResult(peers.Lookup(Str("address")));
@@ -166,7 +166,7 @@ internal sealed class Session(bool simulated, Stream? input = null)
                 break;
             case "join":
                 var device = Str("device");
-                if (string.IsNullOrWhiteSpace(device)) throw Invalid();
+                if (string.IsNullOrWhiteSpace(device)) throw Invalid("'device' must contain a non-whitespace character.");
                 var address = PeerController.ParseAddress(Str("address")).ToString();
                 await peers.ConnectAsync(device, () =>
                 {
@@ -178,13 +178,14 @@ internal sealed class Session(bool simulated, Stream? input = null)
                 break;
             case "leave":
                 var leaving = Str("device");
-                if (!links.TryGetValue(leaving, out var link) || !link.Connected) throw Invalid();
+                if (!links.TryGetValue(leaving, out var link) || !link.Connected)
+                    throw Invalid("No connected simulated device matches 'device'. Check status or send join first.");
                 link.Leave();
                 RemoveLink(leaving, link);
                 break;
             case "advance":
                 var seconds = Number("seconds");
-                if (seconds is not (>= 1 and <= 86400)) throw Invalid();
+                if (seconds is not (>= 1 and <= 86400)) throw Invalid("'seconds' must be between 1 and 86400.");
                 now += 1000L * seconds;
                 break;
         }

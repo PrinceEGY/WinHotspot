@@ -1,7 +1,7 @@
 {
   "protocolVersion": 1,
   "commands": {
-    "help": "Show usage, options and session commands.",
+    "help": "Show usage or run help <operation> for one session operation.",
     "describe": "Print the machine-readable v1 contract without accessing hardware.",
     "capabilities": "Inspect Wi-Fi Direct API presence, conflicts and reported Mobile AP capacity without starting an AP.",
     "session": "Own a managed offline AP via v1 JSON lines on redirected stdin/stdout. --simulate uses fakes."
@@ -15,6 +15,12 @@
     ]
   },
   "session": {
+    "simulationExample": [
+      { "v": 1, "op": "start", "ssid": "Demo", "passphrase": "fixture-only" },
+      { "v": 1, "op": "join", "device": "A", "address": "192.0.2.2" },
+      { "v": 1, "op": "lookup", "address": "192.0.2.2" },
+      { "v": 1, "op": "stop" }
+    ],
     "framing": "Strict UTF-8 JSONL (optional initial BOM, 64 KiB max request), one reply per request, EOF disposes",
     "required": [
       "v=1",
@@ -119,6 +125,7 @@
     },
     "operations": {
       "start": {
+        "summary": "Start the owner once. Keep stdin open. Omit limit or use null for automatic admission.",
         "request": {
           "ssid": "string",
           "passphrase": "string",
@@ -127,22 +134,26 @@
         "response": "snapshot"
       },
       "status": {
+        "summary": "Refresh the snapshot. Addresses may be null during DHCP.",
         "request": {},
         "response": "snapshot"
       },
       "lookup": {
+        "summary": "Capture the current sessionId for a unique IPv4 address before starting delayed work.",
         "request": {
           "address": "ipv4"
         },
         "response": "lookup"
       },
       "disconnect": {
+        "summary": "Close this session once. A reconnect gets a new sessionId.",
         "request": {
           "sessionId": "uuid"
         },
         "response": "snapshot"
       },
       "block": {
+        "summary": "Close the session and reactively close retries for 1 to 86400 seconds.",
         "request": {
           "sessionId": "uuid",
           "seconds": "integer"
@@ -150,6 +161,7 @@
         "response": "snapshot"
       },
       "unblock": {
+        "summary": "Clear a block or schedule. Supply policyId to protect a newer policy.",
         "request": {
           "deviceId": "uuid",
           "policyId?": "uuid"
@@ -157,6 +169,7 @@
         "response": "snapshot"
       },
       "schedule": {
+        "summary": "Release after 1 to 86400 seconds of grace. Optional blockSeconds defaults to zero.",
         "request": {
           "sessionId": "uuid",
           "graceSeconds": "integer",
@@ -165,6 +178,7 @@
         "response": "snapshot"
       },
       "cancel": {
+        "summary": "Cancel a schedule or block. Send both IDs when cancelling delayed work.",
         "request": {
           "deviceId": "uuid",
           "policyId?": "uuid"
@@ -172,16 +186,19 @@
         "response": "snapshot"
       },
       "policy": {
+        "summary": "Change the admission limit without restarting. Use null to remove the limit.",
         "request": {
           "limit": "integer|null"
         },
         "response": "snapshot"
       },
       "stop": {
+        "summary": "Close the publisher, return final error counts and exit.",
         "request": {},
         "response": "stop"
       },
       "join": {
+        "summary": "Simulate a phone requesting a connection at a canonical IPv4 address.",
         "request": {
           "device": "string",
           "address": "ipv4"
@@ -190,6 +207,7 @@
         "simulationOnly": true
       },
       "leave": {
+        "summary": "Simulate the departure of a connected phone.",
         "request": {
           "device": "string"
         },
@@ -197,6 +215,7 @@
         "simulationOnly": true
       },
       "advance": {
+        "summary": "Move the simulated clock forward by 1 to 86400 seconds.",
         "request": {
           "seconds": "integer"
         },
@@ -223,6 +242,7 @@
     },
     "limit": {
       "min": 1,
+      "max": 2147483647,
       "nullable": true,
       "nullMeaning": "automatic"
     },
@@ -248,7 +268,9 @@
     "ids": {
       "format": "uuid",
       "deviceIdScope": "publisher-local",
-      "sessionIdScope": "active connection"
+      "sessionIdScope": "active connection",
+      "policyIdScope": "active schedule or cooldown",
+      "delayedActions": "Capture sessionId at lookup. Use deviceId and policyId together for delayed cancellation."
     }
   }
 }

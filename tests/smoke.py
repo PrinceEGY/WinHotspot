@@ -135,6 +135,28 @@ assert set(contract["schemas"]["responses"]) == {"capabilities", "snapshot", "de
 assert contract["constraints"]["maxRequestBytes"] == MAX_REQUEST_BYTES
 assert contract["constraints"]["address"]["rejectOctal"] is True
 assert contract["constraints"]["passphrase"]["secret"] is True
+assert "simulation only" in run("help", "join").lower()
+assert "blockSeconds" in run("help", "schedule")
+assert "session stdin" in json.loads(run("status", "--json", code=2))["error"]["message"]
+assert json.loads(run("help", "schedule", "--json"))["data"] == contract["schemas"]["operations"]["schedule"]
+assert json.loads(run("help", secret, "--json", code=2))["error"]["code"] == "invalid_argument"
+for op, schema in contract["schemas"]["operations"].items():
+    assert schema["summary"] and op in contract["session"]["fields"]
+    assert schema["response"] in contract["schemas"]["responses"]
+example = contract["session"]["simulationExample"]
+assert example == [json.loads(line) for line in help_text.splitlines() if line.startswith("{")]
+with SimSession() as demo:
+    assert "passphrase" in demo.call("start", "invalid_argument", ssid="demo")["message"]
+    assert "limit" in demo.call("start", "invalid_argument", ssid="demo", passphrase=secret, limit=0)["message"]
+    demo.call(secret, "invalid_argument")
+    demo.call("status", "invalid_argument", **{secret: secret})
+    started, joined, found, stopped = [demo.send(json.dumps(step)) for step in example]
+    assert found["sessionId"] == joined["devices"][0]["sessionId"]
+    assert started["state"] == "running" and stopped["state"] == "closed"
+with SimSession() as demo:
+    demo.call("start", ssid="demo", passphrase=secret)
+    assert "sessionId" in demo.call("disconnect", "invalid_argument", sessionId=secret)["message"]
+    demo.call("stop")
 
 for args in [["invalid"], ["session", "--adapter", "bad"], ["help", "--simulate"],
              ["session", "--simulate", "--simulate"], ["help", "--json"]]:
