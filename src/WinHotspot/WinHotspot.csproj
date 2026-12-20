@@ -6,7 +6,8 @@
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <Authors>WinHotspot contributors</Authors>
-    <Description>Offline Wi-Fi hotspot for Windows with per-device controls, scheduled disconnects, and reactive blocking.</Description>
+    <Description>Host offline Wi-Fi Direct networks on Windows. Track client sessions, schedule individual disconnects, close retries during cooldowns and adjust admission limits at runtime.</Description>
+    <PackageReleaseNotes>Release notes and compatibility information: https://github.com/PrinceEGY/WinHotspot/releases/tag/v$(Version)</PackageReleaseNotes>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageTags>Windows;WiFiDirect;WiFi;hotspot;access-point;WinRT;offline;client-management</PackageTags>
     <PackageReadmeFile>nuget.md</PackageReadmeFile>

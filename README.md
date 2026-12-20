@@ -34,6 +34,20 @@ Your app decides when a device has finished its turn. WinHotspot tracks the conn
 - A positive `limit` caps newly admitted handles. Lowering it leaves current connections alone. Automatic (`null`) removes the software cap. Physical capacity remains unknown.
 - Each connection gets a new `sessionId`. A `deviceId` is scoped to one publisher and follows the Windows device identity. Capture the session ID while handling a request. Never target a later connection by reusing the old IP.
 
+## Choose a distribution
+
+The [GitHub Releases page](https://github.com/PrinceEGY/WinHotspot/releases) lists published downloads. For an unpublished version, use the source build below.
+
+| For | Choose |
+|---|---|
+| Windows .NET applications | The [WinHotspot NuGet package](docs/nuget.md) for .NET 8 or later |
+| Scripts and other applications | The `win-x64` CLI ZIP with its own runtime |
+| Windows x64 with .NET 10 installed | The smaller `win-x64-framework` CLI ZIP |
+| Windows on ARM | The experimental `win-arm64` CLI ZIP, cross-built only |
+| Python 3.9+ | The [asyncio client](docs/python.md) plus a CLI ZIP |
+
+Check the downloaded file with `Get-FileHash -Algorithm SHA256` against the release's `SHA256SUMS.txt`. Extract the CLI ZIP, open PowerShell in that directory and run `./WinHotspot.Cli.exe help`.
+
 ## Try it without touching the radio
 
 From the repository root on Windows, use the .NET 10 SDK to build a self-contained x64 CLI. If you already have the executable, set `$cli` to its path and skip the build.
@@ -104,7 +118,7 @@ See the [v1 protocol](docs/protocol.md) for fields, error codes and migration. `
 
 WinHotspot targets Windows build 19041 or later and requires a compatible Wi-Fi Direct adapter and driver. See [host permissions](docs/nuget.md). Windows gives Mobile Hotspot priority. Turn it off before hosting. WinHotspot checks for visible conflicts and never changes Windows tethering settings.
 
-**Preview.** [Two-phone transfer tests](docs/compatibility.md#two-phone-transfer-test) covered one adapter and driver. Physical slot recovery and cross-adapter behavior still need [hardware validation](docs/validation.md). Use application authentication for local services. A cooldown can only react to connection requests.
+**Hardware coverage.** [Two-phone transfer tests](docs/compatibility.md#two-phone-transfer-test) covered one adapter and driver on a pre-release build. Physical slot recovery and cross-adapter behavior still need [hardware validation](docs/validation.md). Use application authentication for local services. A cooldown can only react to connection requests.
 
 Run `./verify.ps1` with PowerShell 7.3+, the .NET 10 SDK and Python 3.9+ to build, test, pack and check the examples without changing network settings. Use `-Python PATH` to select an interpreter. See the [compatibility matrix](docs/compatibility.md), [changelog](CHANGELOG.md) and [security guidance](SECURITY.md).
 

@@ -4,6 +4,8 @@ WinHotspot provides an application-owned offline Wi-Fi Direct access point for o
 
 ## Reference the library
 
+Once version 0.1.0 is available on NuGet, run `dotnet add package WinHotspot --version 0.1.0` in your Windows project. If you downloaded the package from [GitHub Releases](https://github.com/PrinceEGY/WinHotspot/releases), add its folder as a local NuGet source first.
+
 Use a Windows target such as `net8.0-windows10.0.19041.0` or `net10.0-windows10.0.26100.0`. For compatibility down to Windows build 19041, set the runtime floor separately from the compile-time Windows SDK.
 
 ```xml

@@ -10,6 +10,6 @@
     <RollForward>Major</RollForward>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="WinHotspot" Version="[0.1.0-preview.5]" />
+    <PackageReference Include="WinHotspot" Version="[0.1.0]" />
   </ItemGroup>
 </Project>

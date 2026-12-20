@@ -1,10 +1,12 @@
 # Use WinHotspot from Python
 
-The Python 3.9+ client runs a separate Windows CLI process. It uses only the standard library at runtime. Install the wrapper locally from this checkout or copy [winhotspot.py](../examples/winhotspot.py) beside your script. Either way, supply a trusted path to the Windows executable. The Python wheel contains only the wrapper, license and package metadata.
+The Python 3.9+ client runs a separate Windows CLI process. It uses only the standard library at runtime. Get the CLI and Python wheel from [GitHub Releases](https://github.com/PrinceEGY/WinHotspot/releases) when available. Extract the matching Windows ZIP and pass the executable path to the client. The wheel contains only the wrapper, license and package metadata.
+
+From a directory containing the wheel and extracted CLI, install with `python -m pip install ./winhotspot-0.1.0-py3-none-any.whl` and set `$cli = (Resolve-Path ./WinHotspot.Cli.exe).Path` in PowerShell. Continue with the asyncio example below using that same Python interpreter.
 
 ## First run without Wi-Fi
 
-Build the [CLI](../README.md#try-it-without-touching-the-radio) or use a compatible v1 executable. From the repository root in PowerShell, create a new environment and run the installed module against a simulated session.
+For a source checkout, build the [CLI](https://github.com/PrinceEGY/WinHotspot#try-it-without-touching-the-radio) or use a compatible v1 executable. From the repository root in PowerShell, create a new environment and run the installed module against a simulated session.
 
 ```powershell
 $cli = (Resolve-Path './artifacts/win-x64/WinHotspot.Cli.exe').Path
@@ -51,4 +53,4 @@ Expect a count of one and a closed result with both error counters at zero. In a
 - Keep one owner alive. The wrapper serializes exchanges. Use `await owner.policy(2)` or `await owner.policy(None)` to change admission while running. Read the final counters from `stop()` when you need shutdown diagnostics.
 - Capture the session ID from the current connection before delayed work. Handle `HotspotRequestError` by checking `exc.code`. Skip a stale action. A changed address might now belong to another phone.
 - On `HotspotTransportError` (including `HotspotTimeoutError`), cancellation of an in-flight exchange or a terminal publisher failure, discard stale IDs and explicitly start a fresh session. A timed-out operation might have succeeded. Never replay it automatically.
-- Defaults are 45 seconds per exchange, 15 seconds for initial cleanup and 1 MiB per reply. Configure `request_timeout`, `close_timeout` and `max_line_bytes` on the client. Requests still have a 64 KiB protocol limit. See [troubleshooting](protocol.md#troubleshooting).
+- Defaults are 45 seconds per exchange, 15 seconds for initial cleanup and 1 MiB per reply. Configure `request_timeout`, `close_timeout` and `max_line_bytes` on the client. Requests still have a 64 KiB protocol limit. See [troubleshooting](https://github.com/PrinceEGY/WinHotspot/blob/main/docs/protocol.md#troubleshooting).

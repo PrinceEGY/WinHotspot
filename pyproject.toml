@@ -4,14 +4,24 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "winhotspot"
-version = "0.1.0.dev0"
+version = "0.1.0"
 description = "Asyncio client for the standalone WinHotspot Windows CLI (installed separately)"
+readme = "docs/python.md"
+authors = [{name = "WinHotspot contributors"}]
+keywords = ["windows", "wifi-direct", "hotspot", "asyncio"]
+classifiers = [
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Python :: 3 :: Only",
+    "Framework :: AsyncIO",
+]
 requires-python = ">=3.9"
 license = "MIT"
 license-files = ["LICENSE"]
 
 [project.urls]
 Repository = "https://github.com/PrinceEGY/WinHotspot"
+Issues = "https://github.com/PrinceEGY/WinHotspot/issues"
+Releases = "https://github.com/PrinceEGY/WinHotspot/releases"
 
 [tool.setuptools]
 package-dir = {"" = "examples"}
