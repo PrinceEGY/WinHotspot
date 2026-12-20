@@ -2,7 +2,7 @@
 
 ## Local checks
 
-Use Windows, the .NET 10 SDK, PowerShell 7.3+ and Python 3.9+. Run `./verify.ps1` from the repository root. To choose a Python interpreter, pass `-Python 'path/to/python.exe'`. Use `dotnet test -c Release` for the fast .NET checks.
+Use Windows, the .NET 10 SDK, PowerShell 7.3+ and Python 3.9+. Stage intended new source files before running `./verify.ps1` from a Git checkout. The SDK can compile untracked files, so verification checks build inputs before invoking MSBuild. To choose a Python interpreter, pass `-Python 'path/to/python.exe'`. Use `dotnet test -c Release` for the fast .NET checks.
 
 The full script builds with warnings as errors, runs the tests, packs the library, publishes the self-contained x64 CLI, checks an independent package consumer, exercises the CLI and runs the examples. The consumer builds against both .NET 8 and .NET 10 and can roll forward to a newer runtime. Install Node.js 20+ to run the Node example in local verification. CI includes Node. Verification copies the project and its source to a fresh temporary directory outside the checkout. It uses a clean package cache, checks the restored package hash and verifies IntelliSense entries in the installed XML. The sample stays outside the solution because it needs the package built first.
 

@@ -4,6 +4,7 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 Push-Location $PSScriptRoot
 try {
+    if (Test-Path -LiteralPath .git) { & ./tests/check-build-inputs.ps1 }
     dotnet build -c Release -warnaserror
     dotnet test -c Release --no-build --blame-hang-timeout 60s
     dotnet pack src/WinHotspot -c Release --no-build -o artifacts/packages

@@ -4,14 +4,17 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 Push-Location $PSScriptRoot
 try {
+    & ./tests/check-build-inputs.ps1
+    if (git status --porcelain --untracked-files=all) {
+        throw 'Staging requires a clean checkout including untracked files.'
+    }
+    $commit = git rev-parse HEAD
     $version = dotnet msbuild src/WinHotspot -getProperty:Version
     $root = dotnet msbuild src/WinHotspot -getProperty:NuGetPackageRoot
     $tfm = dotnet msbuild src/WinHotspot.Cli -getProperty:TargetFramework
     $output = New-Item -ItemType Directory -Force -Path "artifacts/release/$version"
     if ($output.LinkType) { throw 'Release directory must not be a link.' }
     $manifest = Join-Path $output.FullName 'SHA256SUMS.txt'
-    $commit = git rev-parse HEAD
-    if ((git status --porcelain --untracked-files=no)) { throw 'Commit tracked changes before staging release archives.' }
     $cliVersion = (& ./artifacts/win-x64/WinHotspot.Cli.exe describe | ConvertFrom-Json).data.implementationVersion
     if ($cliVersion -cne "$version+$commit") { throw 'Stale x64 CLI. Run verify.ps1 on this commit first.' }
     if (Test-Path -LiteralPath $manifest) { Remove-Item -LiteralPath $manifest }
