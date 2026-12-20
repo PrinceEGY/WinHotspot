@@ -11,7 +11,7 @@ Use strict UTF-8 with LF or CRLF. An optional BOM is accepted only at the beginn
 {"v":1,"ok":false,"error":{"code":"stale_session","message":"Connection is no longer active.","exit":4}}
 ```
 
-Branch on `ok` and `error.code`. Ignore unknown response fields. Ordinary exit codes match `error.exit`.
+Branch on `ok` and `error.code`. An error requires a nonempty string `code`, a string `message` and an integer `exit`. Discard a malformed response and its session. Ignore unknown response fields. Ordinary exit codes match `error.exit`.
 
 | Exit | Meaning | Codes |
 |---|---|---|

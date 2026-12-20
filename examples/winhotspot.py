@@ -408,8 +408,10 @@ class WinHotspotClient:
         code = err.get("code")
         if not isinstance(code, str) or not code:
             raise HotspotProtocolError("WinHotspot error response missing 'error.code'.")
-        raw_message = err.get("message")
-        message = raw_message if isinstance(raw_message, str) else ""
-        raw_exit = err.get("exit")
-        exit_code = raw_exit if _is_int(raw_exit) else None
+        message = err.get("message")
+        if not isinstance(message, str):
+            raise HotspotProtocolError("Expected a string 'error.message'.")
+        exit_code = err.get("exit")
+        if not _is_int(exit_code):
+            raise HotspotProtocolError("Expected an integer 'error.exit'.")
         return None, HotspotRequestError(code=code, message=message, exit_code=exit_code)

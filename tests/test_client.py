@@ -146,6 +146,8 @@ for raw in sys.stdin:
             emit({"v": 1, "ok": True})
         elif kind == "bad_error":
             emit({"v": 1, "ok": False, "error": {"message": "missing code"}})
+        elif kind == "error_fields":
+            emit({"v": 1, "ok": False, "error": req["fields"]})
         elif kind == "extra_fields":
             emit({"v": 1, "ok": True, "data": {"state": "running"}, "futureField": 123})
         continue
@@ -343,6 +345,17 @@ class FakeChildClientTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual([r["seq"] for r in results], [1, 2, 3, 4, 5])
             self.assertEqual([r["tag"] for r in results], [f"req-{i}" for i in range(5)])
+
+    async def test_malformed_error_fields_discard_child(self) -> None:
+        async with self._client("protocol_case") as client:
+            for fields in ({"exit": 4}, {"message": "busy"}, {"message": 42, "exit": 4},
+                           {"message": "busy", "exit": "4"}, {"message": "", "exit": True}):
+                with self.subTest(fields=fields):
+                    with self.assertRaises(HotspotProtocolError):
+                        await client.request("status", kind="error_fields", fields=dict(code="busy", **fields))
+                    self.assertFalse(client.is_running)
+            data = await client.request("status", kind="extra_fields")
+            self.assertEqual(data["state"], "running")
 
     async def test_orderly_bounded_cleanup_kills_stubborn_child(self) -> None:
         started = time.monotonic()
