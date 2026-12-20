@@ -376,6 +376,21 @@ class FakeChildClientTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(secret, str(ctx.exception))
 
 
+@unittest.skipUnless(DEFAULT_EXECUTABLE.is_file(), "Published CLI required")
+class ClientConstructionTests(unittest.TestCase):
+    def test_construct_before_asyncio_run_then_contend(self) -> None:
+        client = WinHotspotClient(DEFAULT_EXECUTABLE, simulate=True)
+
+        async def run():
+            async with client:
+                await client.start("Demo", "fixture-only")
+                replies = await asyncio.gather(client.status(), client.status())
+                self.assertEqual([r["state"] for r in replies], ["running", "running"])
+
+        asyncio.run(run())
+        self.assertTrue(client.closed)
+
+
 @unittest.skipUnless(
     DEFAULT_EXECUTABLE.is_file(),
     f"Published CLI not found at {DEFAULT_EXECUTABLE}",

@@ -50,7 +50,7 @@ Expect a count of one and a closed result with both error counters at zero. In a
 ## Live use and recovery
 
 - Live hosting requires Windows and a compatible adapter. To try it deliberately, run `python examples/session.py --exe $cli --live`. The example prompts privately for the passphrase. In an application set `simulate=False` and remove the simulated `join`, `leave` and `advance` calls. Never reuse the demo passphrase.
-- Keep one owner alive. The wrapper serializes exchanges. Use `await owner.policy(2)` or `await owner.policy(None)` to change admission while running. Read the final counters from `stop()` when you need shutdown diagnostics.
+- You can construct the client before `asyncio.run()`. Open, use and close it on one event loop. The wrapper serializes exchanges. Use `await owner.policy(2)` or `await owner.policy(None)` to change admission while running. Read the final counters from `stop()` when you need shutdown diagnostics.
 - Capture the session ID from the current connection before delayed work. Handle `HotspotRequestError` by checking `exc.code`. Skip a stale action. A changed address might now belong to another phone.
 - On `HotspotTransportError` (including `HotspotTimeoutError`), cancellation of an in-flight exchange or a terminal publisher failure, discard stale IDs and explicitly start a fresh session. A timed-out operation might have succeeded. Never replay it automatically.
 - Defaults are 45 seconds per exchange, 15 seconds for initial cleanup and 1 MiB per reply. Configure `request_timeout`, `close_timeout` and `max_line_bytes` on the client. Requests still have a 64 KiB protocol limit. See [troubleshooting](https://github.com/PrinceEGY/WinHotspot/blob/main/docs/protocol.md#troubleshooting).

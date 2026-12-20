@@ -112,9 +112,15 @@ class WinHotspotClient:
         self._close_timeout = _validate_positive_float("close_timeout", close_timeout)
         self._max_line_bytes = _validate_positive_int("max_line_bytes", max_line_bytes)
         self._args = ("session", "--simulate") if self._simulate else ("session",)
-        self._lock = asyncio.Lock()
+        self._lock: Optional[asyncio.Lock] = None
         self._proc: Optional[asyncio.subprocess.Process] = None
         self._closed = False
+
+    def _session_lock(self) -> asyncio.Lock:
+        # Python 3.9 binds Lock to the current loop at construction time.
+        if self._lock is None:
+            self._lock = asyncio.Lock()
+        return self._lock
 
     @property
     def executable(self) -> Path:
@@ -147,14 +153,14 @@ class WinHotspotClient:
 
     async def open(self) -> None:
         """Ensure the managed session subprocess is running."""
-        async with self._lock:
+        async with self._session_lock():
             if self._closed:
                 raise HotspotClosedError("WinHotspotClient is closed.")
             await self._ensure_process()
 
     async def close(self) -> None:
         """Close stdin and wait boundedly for exit, falling back to kill."""
-        async with self._lock:
+        async with self._session_lock():
             self._closed = True
             await self._discard()
 
@@ -204,7 +210,7 @@ class WinHotspotClient:
             raise ValueError("Cannot encode WinHotspot request.") from None
         if len(encoded) > 65536:
             raise ValueError("WinHotspot request exceeds 64 KiB.")
-        async with self._lock:
+        async with self._session_lock():
             if self._closed:
                 raise HotspotClosedError("WinHotspotClient is closed.")
             proc = self._proc or await self._ensure_process()
