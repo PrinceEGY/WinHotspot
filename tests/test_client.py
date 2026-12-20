@@ -137,6 +137,10 @@ for raw in sys.stdin:
         elif kind == "bad_json":
             sys.stdout.write("{not-json\n")
             sys.stdout.flush()
+        elif kind == "nonfinite":
+            emit({"v": 1, "ok": True, "data": {"nested": [float(req["value"])]}})
+        elif kind == "quoted":
+            emit({"v": 1, "ok": True, "data": {"value": req["value"], "launch": launch}})
         elif kind == "non_object":
             sys.stdout.write("[]\n")
             sys.stdout.flush()
@@ -337,6 +341,16 @@ class FakeChildClientTests(unittest.IsolatedAsyncioTestCase):
                     self.assertFalse(client.is_running)
             ok = await client.request("status", kind="extra_fields")
             self.assertEqual(ok["state"], "running")
+
+    async def test_nonfinite_json_constants_discard_child_but_quoted_strings_are_valid(self) -> None:
+        async with self._client("protocol_case", state_name="constants.txt") as client:
+            for launch, value in enumerate(("NaN", "Infinity", "-Infinity"), start=1):
+                with self.subTest(value=value):
+                    with self.assertRaises(HotspotProtocolError):
+                        await client.request("status", kind="nonfinite", value=value)
+                    self.assertFalse(client.is_running)
+                    reply = await client.request("status", kind="quoted", value=value)
+                    self.assertEqual(reply, {"value": value, "launch": launch + 1})
 
     async def test_concurrent_calls_are_serialized(self) -> None:
         async with self._client("slow_serial") as client:

@@ -6,7 +6,7 @@ import json
 import math
 import os
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, NoReturn, Optional
 
 DEFAULT_EXECUTABLE = (
     Path(__file__).resolve().parents[1] / "artifacts" / "win-x64" / "WinHotspot.Cli.exe"
@@ -81,6 +81,11 @@ def _validate_positive_int(name: str, value: int) -> int:
 
 def _is_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _reject_constant(_: str) -> NoReturn:
+    # Python's decoder accepts NaN and signed infinities by default.
+    raise HotspotProtocolError("WinHotspot emitted an invalid JSON constant.")
 
 
 class WinHotspotClient:
@@ -381,7 +386,7 @@ class WinHotspotClient:
         except UnicodeDecodeError as exc:
             raise HotspotProtocolError("WinHotspot emitted invalid UTF-8.") from exc
         try:
-            reply = json.loads(text)
+            reply = json.loads(text, parse_constant=_reject_constant)
         except json.JSONDecodeError as exc:
             raise HotspotProtocolError("WinHotspot emitted invalid JSON.") from exc
 
