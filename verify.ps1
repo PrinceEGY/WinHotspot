@@ -53,7 +53,13 @@ try {
     & $Python tests/test_client.py
     & $Python examples/session.py
     if (Get-Command node -ErrorAction SilentlyContinue) { node examples/session.mjs }
-    & ./examples/session.ps1
+    # Exercise relative -Exe resolution after changing PowerShell's location.
+    Push-Location examples
+    try {
+        & ./session.ps1 -Exe '../artifacts/win-x64/WinHotspot.Cli.exe'
+    } finally {
+        Pop-Location
+    }
 } finally {
     Pop-Location
 }

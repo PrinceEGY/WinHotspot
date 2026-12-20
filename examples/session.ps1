@@ -2,6 +2,7 @@
 # Simulation is the default. Only -Live prompts for a real network passphrase.
 param([switch]$Live, [string]$Exe = (Join-Path $PSScriptRoot '../artifacts/win-x64/WinHotspot.Cli.exe'))
 $ErrorActionPreference = 'Stop'
+$Exe = (Resolve-Path -LiteralPath $Exe).ProviderPath
 $secret = if ($Live) { Read-Host 'AP passphrase' -MaskInput } else { 'fixture-only' }
 $info = [Diagnostics.ProcessStartInfo]::new($Exe, $(if ($Live) { 'session' } else { 'session --simulate' }))
 $info.UseShellExecute = $false
