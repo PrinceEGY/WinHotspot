@@ -2,9 +2,10 @@
 import json
 from pathlib import Path
 import subprocess
+import sys
 import threading
 
-exe = Path(__file__).resolve().parents[1] / "artifacts/win-x64/WinHotspot.Cli.exe"
+exe = Path(sys.argv[1]) if len(sys.argv) == 2 else Path(__file__).resolve().parents[1] / "artifacts/win-x64/WinHotspot.Cli.exe"
 secret = "never-print-this-fixture"
 secret_bytes = secret.encode("utf-8")
 MAX_REQUEST_BYTES = 64 * 1024

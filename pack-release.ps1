@@ -1,4 +1,5 @@
 # Run after verify.ps1 from a clean checkout. Stages local archives only.
+param([string]$Python = 'python')
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 Push-Location $PSScriptRoot
@@ -6,7 +7,14 @@ try {
     $version = dotnet msbuild src/WinHotspot -getProperty:Version
     $root = dotnet msbuild src/WinHotspot -getProperty:NuGetPackageRoot
     $tfm = dotnet msbuild src/WinHotspot.Cli -getProperty:TargetFramework
-    $output = New-Item -ItemType Directory -Force -Path artifacts/release
+    $output = New-Item -ItemType Directory -Force -Path "artifacts/release/$version"
+    if ($output.LinkType) { throw 'Release directory must not be a link.' }
+    $manifest = Join-Path $output.FullName 'SHA256SUMS.txt'
+    $commit = git rev-parse HEAD
+    if ((git status --porcelain --untracked-files=no)) { throw 'Commit tracked changes before staging release archives.' }
+    $cliVersion = (& ./artifacts/win-x64/WinHotspot.Cli.exe describe | ConvertFrom-Json).data.implementationVersion
+    if ($cliVersion -cne "$version+$commit") { throw 'Stale x64 CLI. Run verify.ps1 on this commit first.' }
+    if (Test-Path -LiteralPath $manifest) { Remove-Item -LiteralPath $manifest }
     $files = foreach ($ext in 'nupkg', 'snupkg') {
         Copy-Item -LiteralPath "artifacts/packages/WinHotspot.$version.$ext" -Destination $output -PassThru
     }
@@ -33,8 +41,12 @@ try {
         Compress-Archive -LiteralPath $contents -DestinationPath $zip -Force
         $files += Get-Item -LiteralPath $zip
     }
-    $files | ForEach-Object { "$((Get-FileHash -LiteralPath $_.FullName).Hash)  $($_.Name)" } |
-        Set-Content -Encoding ascii -LiteralPath "$output/SHA256SUMS.txt"
+    # Build the wheel from the sdist so a missing source file also fails staging.
+    & $Python -m build --outdir $output.FullName
+    $files += Get-Item -LiteralPath "$output/winhotspot-$version-py3-none-any.whl", "$output/winhotspot-$version.tar.gz"
+    & $Python tests/check_release.py $version $commit
+    $files | Sort-Object Name | ForEach-Object { "$((Get-FileHash -LiteralPath $_.FullName).Hash)  $($_.Name)" } |
+        Set-Content -Encoding ascii -LiteralPath $manifest
 } finally {
     Pop-Location
 }
