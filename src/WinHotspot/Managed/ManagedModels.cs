@@ -5,6 +5,10 @@ namespace WinHotspot;
 public sealed record ManagedCapabilities(string WindowsVersion, bool ManagedPublisherApi,
     bool? TetheringActive, bool? DirectInterfaceActive)
 {
+    /// <summary>Windows' reported P2P Mobile AP client maximum for a single interface, or null if
+    /// unavailable or ambiguous. This hint neither verifies Wi-Fi Direct capacity nor limits admission.</summary>
+    public int? ReportedMaxMobileApClients { get; init; }
+
     internal void CheckStartup()
     {
         if (!ManagedPublisherApi)

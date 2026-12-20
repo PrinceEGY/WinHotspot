@@ -38,8 +38,12 @@ public sealed class ManagedHotspot : IAsyncDisposable
         Clients = new(limit, () => Environment.TickCount64, hint, automaticTimers: true);
     }
 
-    /// <summary>Check publisher API presence and visible conflicts without starting or changing a network.</summary>
-    public static ManagedCapabilities Discover()
+    /// <summary>Check publisher API presence, visible conflicts and reported capacity without changing
+    /// a network. The optional netsh probe can take several seconds. Call off the UI thread.</summary>
+    public static ManagedCapabilities Discover() =>
+        ProbeStartup() with { ReportedMaxMobileApClients = CapacityProbe.Read() };
+
+    private static ManagedCapabilities ProbeStartup()
     {
         Guard.Windows();
         return new(Environment.OSVersion.Version.ToString(),
@@ -76,7 +80,7 @@ public sealed class ManagedHotspot : IAsyncDisposable
         WindowsPublisherBackend backend;
         try
         {
-            Discover().CheckStartup();
+            ProbeStartup().CheckStartup();
             backend = new();
         }
         catch { lease.Dispose(); throw; }

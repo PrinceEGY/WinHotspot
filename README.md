@@ -92,7 +92,7 @@ node examples/session.mjs
 
 Launch one `session` process. Send `start` over private stdin, flush each JSON line and read one reply. Keep stdin open while hosting. Send `status` through the same pipe. Sending `stop` or closing stdin ends the AP. Keep passphrases out of command arguments and request logs.
 
-See the [v1 protocol](docs/protocol.md) for fields, error codes and migration. `describe` works offline. `capabilities --json` reads the real machine for publisher API presence and potential conflicts.
+See the [v1 protocol](docs/protocol.md) for fields, error codes and migration. `describe` works offline. `capabilities --json` checks the publisher API and conflicts. It also reports Windows' Mobile AP client maximum in `reportedMaxMobileApClients` when available. In C# use `ManagedHotspot.Discover().ReportedMaxMobileApClients`. This nullable hint never changes the software limit or guarantees usable Wi-Fi Direct capacity.
 
 ## Windows requirements and testing
 

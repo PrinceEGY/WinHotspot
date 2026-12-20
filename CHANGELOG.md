@@ -2,6 +2,7 @@
 
 ## 0.1.0-preview.5 (unreleased)
 
+- Report the optional Windows P2P Mobile AP client maximum in C# discovery and CLI capabilities. Admission and startup are unchanged.
 - Isolate endpoint reads and reject ambiguous lookup, incomplete DHCP and noncanonical IPv4. IPv4-mapped addresses are accepted.
 - Reconcile delayed departures, bound retry work, fence queued requests across deadlines and preserve device IDs across idle eviction.
 - Add conditional policy cancellation, managed change notifications and shutdown diagnostics. Existing v1 operations and C# methods remain available.

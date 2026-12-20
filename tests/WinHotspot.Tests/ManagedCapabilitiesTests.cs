@@ -2,6 +2,37 @@ namespace WinHotspot.Tests;
 
 public class ManagedCapabilitiesTests
 {
+    [Fact]
+    public void CapacityUsesTheMobileApFieldAndDoesNotGateStartup()
+    {
+        const string report = """
+            Wireless Device Capabilities
+            Interface name: Wi-Fi
+                P2P GO ports count            : 1
+                P2P Clients Port Count        : 1
+                P2P Max Mobile AP Clients     : 10
+            """;
+        var result = new ManagedCapabilities("test", true, false, false)
+        {
+            ReportedMaxMobileApClients = CapacityProbe.Parse(report)
+        };
+        Assert.Equal(10, result.ReportedMaxMobileApClients);
+        result.CheckStartup();
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("P2P Max Mobile AP Clients : 10")]
+    [InlineData("Interface name: Wi-Fi\nP2P Clients Port Count : 1")]
+    [InlineData("Interface name: Wi-Fi\nP2P Max Mobile AP Clients : 10\nInterface name: USB")]
+    [InlineData("Interface name: Wi-Fi\nP2P Max Mobile AP Clients : 10\nP2P Max Mobile AP Clients : 8")]
+    [InlineData("Interface name: Wi-Fi\nP2P Max Mobile AP Clients : 0")]
+    [InlineData("Interface name: Wi-Fi\nP2P Max Mobile AP Clients : -1")]
+    [InlineData("Interface name: Wi-Fi\nP2P Max Mobile AP Clients : 9999999999")]
+    [InlineData("Interface name: Wi-Fi\nP2P Max Mobile AP Clients : 10 clients")]
+    [InlineData("Nom de l'interface : Wi-Fi\nMaximum de clients : 10")]
+    public void UnknownCapacityIsNotGuessed(string report) => Assert.Null(CapacityProbe.Parse(report));
+
     [Theory]
     [InlineData(false, null, null, "unsupported")]
     [InlineData(true, true, false, "busy")]

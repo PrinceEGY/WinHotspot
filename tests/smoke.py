@@ -110,6 +110,8 @@ assert isinstance(contract["implementationVersion"], str) and contract["implemen
 assert set(contract["commands"]) == {"help", "describe", "capabilities", "session"}
 assert contract["capabilities"]["blocking"] == "reactive"
 assert not contract["capabilities"]["internetSharing"]
+assert contract["capabilities"]["physicalCapacity"] == "unknown"
+assert contract["schemas"]["responses"]["capabilities"]["reportedMaxMobileApClients"] == "integer|null"
 assert contract["session"]["maxRequestBytes"] == MAX_REQUEST_BYTES
 assert set(contract["session"]["fields"]) == {
     "start", "status", "lookup", "disconnect", "block", "unblock", "schedule", "cancel",

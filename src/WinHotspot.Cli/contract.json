@@ -3,7 +3,7 @@
   "commands": {
     "help": "Show usage, options and session commands.",
     "describe": "Print the machine-readable v1 contract without accessing hardware.",
-    "capabilities": "Inspect Wi-Fi Direct publisher API presence and possible conflicts without starting an AP.",
+    "capabilities": "Inspect Wi-Fi Direct API presence, conflicts and reported Mobile AP capacity without starting an AP.",
     "session": "Own a managed offline AP via v1 JSON lines on redirected stdin/stdout. --simulate uses fakes."
   },
   "options": {
@@ -86,7 +86,8 @@
         "windowsVersion": "string",
         "managedPublisherApi": "boolean",
         "tetheringActive": "boolean|null",
-        "directInterfaceActive": "boolean|null"
+        "directInterfaceActive": "boolean|null",
+        "reportedMaxMobileApClients": "integer|null"
       },
       "snapshot": {
         "state": "running|closed",

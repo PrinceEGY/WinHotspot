@@ -19,6 +19,8 @@ For a local build, run `dotnet pack src/WinHotspot -c Release -o artifacts/packa
 
 `ManagedHotspot.Discover()` reads publisher API availability and known conflicts. A null conflict flag means the check was inconclusive. The library never starts, stops or reconfigures Windows tethering.
 
+`ManagedHotspot.Discover().ReportedMaxMobileApClients` is a nullable diagnostic hint from the system `netsh wlan show wirelesscapabilities` command. Run discovery off the UI thread. The probe waits up to three seconds and returns null for ambiguous, unsupported or unrecognized reports, including multiple Wi-Fi interfaces and localized field names. It runs only during explicit discovery. Leave `limit` null to allow automatic admission regardless of the reported value. Actual simultaneous capacity requires testing.
+
 ## Offline Wi-Fi Direct
 
 This example starts a **live** publisher. Supply the passphrase from private input. The cancellation token controls the whole lifetime. The completion reason also reports an unexpected stop.

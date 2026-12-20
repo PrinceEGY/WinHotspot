@@ -28,6 +28,10 @@ The four top-level commands are `help`, `describe`, `capabilities` and `session`
 
 `capabilities --json` reads `windowsVersion`, `managedPublisherApi`, `tetheringActive` and `directInterfaceActive`. The last two flags are nullable. True indicates observed tethering (including a transition) or an active Wi-Fi Direct interface with IPv4. Null means unknown. Startup rejects observed conflicts and can proceed when a check is inconclusive. Only a live start can confirm that the adapter and driver accept the publisher.
 
+The optional `reportedMaxMobileApClients` field is a positive integer or null. It reports the Windows `P2P Max Mobile AP Clients` value for a single WLAN interface. The probe runs the system `netsh wlan show wirelesscapabilities` with a three-second wait budget. Missing tools, restricted hosts, unrecognized output (including localized labels), multiple interfaces and zero or invalid counts produce null. Older executables may omit the field.
+
+Treat this as a diagnostic hint. It does not measure available slots or verify how many legacy clients can transfer data at once. Neither startup nor admission uses this probe. The offline `describe` contract still reports physical capacity as unknown.
+
 **Upgrading from preview.3 or earlier.** The Windows Mobile Hotspot control commands and C# types have been removed. Replace `MobileHotspot.Discover()` with `ManagedHotspot.Discover()` for publisher checks. Profile and adapter lists are no longer returned. The managed session wire format stays at v1.
 
 ## Managed subprocess
