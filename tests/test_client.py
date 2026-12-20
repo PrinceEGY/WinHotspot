@@ -206,7 +206,7 @@ class FakeChildClientTests(unittest.IsolatedAsyncioTestCase):
     async def test_missing_executable_raises_transport_error(self) -> None:
         missing = self._dir / "does-not-exist.exe"
         client = WinHotspotClient(missing)
-        with self.assertRaises(HotspotTransportError):
+        with self.assertRaisesRegex(HotspotTransportError, "executable="):
             await client.open()
         await client.close()
 

@@ -85,12 +85,14 @@ For delayed cancellation use `SchedulePolicy` or `BlockPolicy` to capture the ex
 
 ### Python, PowerShell, Node.js and other subprocess hosts
 
-Use the standalone EXE. The [Python example](examples/session.py) uses only the standard library. All examples below simulate by default. The [asyncio client](examples/winhotspot.py) serializes exchanges, validates replies and discards the child after a timeout. Copy it alongside the Python demo or import it from your application.
+Use the standalone EXE. The [asyncio client](examples/winhotspot.py) serializes exchanges, validates replies and discards the child after a timeout. Copy the module or install it locally with `python -m pip install .` from the repository root. The [Python guide](docs/python.md) covers a clean environment, cancellation and recovery. The CLI executable is separate.
+
+These examples simulate by default. Use Python 3.9+, PowerShell 7.3+ or Node.js 20+. Pass the path to your executable if it is outside the default build directory.
 
 ```powershell
-python examples/session.py
-./examples/session.ps1
-node examples/session.mjs
+python examples/session.py --exe $cli
+./examples/session.ps1 -Exe $cli
+node examples/session.mjs $cli
 ```
 
 Launch one `session` process. Send `start` over private stdin, flush each JSON line and read one reply. Keep stdin open while hosting. Send `status` through the same pipe. Sending `stop` or closing stdin ends the AP. Keep passphrases out of command arguments and request logs.

@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
-const exe = fileURLToPath(new URL("../artifacts/win-x64/WinHotspot.Cli.exe", import.meta.url));
+const exe = process.argv[2] ?? fileURLToPath(new URL("../artifacts/win-x64/WinHotspot.Cli.exe", import.meta.url));
 const child = spawn(exe, ["session", "--simulate"], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
 const lines = createInterface({ input: child.stdout, crlfDelay: Infinity })[Symbol.asyncIterator]();
 const exited = new Promise(resolve => child.once("close", resolve));

@@ -86,6 +86,10 @@ def _is_int(value: Any) -> bool:
 class WinHotspotClient:
     """Asyncio subprocess client for a single WinHotspot v1 `session` process.
 
+    Pass the path to a trusted WinHotspot.Cli.exe. The default path is for the
+    repository build. Use an async context manager for bounded cleanup.
+    Simulation is the default. Set simulate=False explicitly for a live AP.
+
     - Serializes requests so only one JSON line is in flight at a time.
     - Supports bounded response lines above asyncio's default 64 KiB StreamReader limit.
     - Discards the child process on EOF, timeout, cancellation, or protocol errors so
@@ -231,6 +235,7 @@ class WinHotspotClient:
         limit: Optional[int] = None,
         timeout: Optional[float] = None,
     ) -> dict[str, Any]:
+        """Start one owner. Use a positive limit or None for automatic admission."""
         return await self.request(
             "start",
             timeout=timeout,
@@ -240,12 +245,15 @@ class WinHotspotClient:
         )
 
     async def status(self, *, timeout: Optional[float] = None) -> dict[str, Any]:
+        """Refresh a snapshot including connections and offline devices with policies."""
         return await self.request("status", timeout=timeout)
 
     async def lookup(self, address: str, *, timeout: Optional[float] = None) -> dict[str, Any]:
+        """Capture result['sessionId'] now. Never resolve an old IP for a delayed action."""
         return await self.request("lookup", timeout=timeout, address=address)
 
     async def disconnect(self, session_id: str, *, timeout: Optional[float] = None) -> dict[str, Any]:
+        """Close the captured session once. A phone may rejoin immediately."""
         return await self.request("disconnect", timeout=timeout, sessionId=session_id)
 
     async def block(
@@ -255,6 +263,7 @@ class WinHotspotClient:
         *,
         timeout: Optional[float] = None,
     ) -> dict[str, Any]:
+        """Close the session and reactively close retries for 1 to 86400 seconds."""
         return await self.request("block", timeout=timeout, sessionId=session_id, seconds=seconds)
 
     async def schedule(
@@ -265,6 +274,7 @@ class WinHotspotClient:
         *,
         timeout: Optional[float] = None,
     ) -> dict[str, Any]:
+        """Release after grace and optionally block. The schedule follows the device on rejoin."""
         params: dict[str, Any] = {
             "sessionId": session_id,
             "graceSeconds": grace_seconds,
@@ -273,11 +283,17 @@ class WinHotspotClient:
             params["blockSeconds"] = block_seconds
         return await self.request("schedule", timeout=timeout, **params)
 
-    async def cancel(self, device_id: str, policy_id: Optional[str] = None, *, timeout=None):
+    async def cancel(
+        self, device_id: str, policy_id: Optional[str] = None, *, timeout: Optional[float] = None
+    ) -> dict[str, Any]:
+        """Cancel a schedule or block. Supply policy_id to protect a newer policy."""
         extra = {} if policy_id is None else {"policyId": policy_id}
         return await self.request("cancel", deviceId=device_id, timeout=timeout, **extra)
 
-    async def unblock(self, device_id: str, policy_id: Optional[str] = None, *, timeout=None):
+    async def unblock(
+        self, device_id: str, policy_id: Optional[str] = None, *, timeout: Optional[float] = None
+    ) -> dict[str, Any]:
+        """Clear a policy. Omitting policy_id clears whichever policy is current."""
         extra = {} if policy_id is None else {"policyId": policy_id}
         return await self.request("unblock", deviceId=device_id, timeout=timeout, **extra)
 
@@ -287,9 +303,11 @@ class WinHotspotClient:
         *,
         timeout: Optional[float] = None,
     ) -> dict[str, Any]:
+        """Change admission without disconnecting clients. None removes the software cap."""
         return await self.request("policy", timeout=timeout, limit=limit)
 
     async def stop(self, *, timeout: Optional[float] = None) -> dict[str, Any]:
+        """Shut down the owner and return its final connectionErrors and closeErrors."""
         return await self.request("stop", timeout=timeout)
 
     async def join(
@@ -321,6 +339,11 @@ class WinHotspotClient:
                 stdout=asyncio.subprocess.PIPE,
                 limit=self._max_line_bytes,
             )
+        except FileNotFoundError as exc:
+            raise HotspotTransportError(
+                "WinHotspot.Cli.exe was not found. Install the Windows CLI separately "
+                "and pass its full path as executable=."
+            ) from exc
         except OSError as exc:
             raise HotspotTransportError(
                 f"Failed to start WinHotspot executable '{self._executable}'."

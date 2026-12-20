@@ -18,6 +18,8 @@ Keep automated tests hardware-free. Use fake links or `session --simulate`. Live
 | [Tests](tests) | .NET lifecycle and controller tests, plus Python checks against the published EXE |
 | [Examples](examples) | A standalone C# package consumer and Python and PowerShell subprocess clients |
 
+The Python distribution uses [pyproject.toml](pyproject.toml) to package only the [asyncio client](examples/winhotspot.py). Its development version is independent from the CLI version. Keep the copyable module dependency-free. After packaging changes, run the [clean environment example](docs/python.md#first-run-without-wi-fi) to exercise the installed client.
+
 Keep radio and policy decisions in the library. The CLI calls the same API as other clients. Its simulator uses the internal `ILink` boundary and a manual clock so tests run the real controller. Keep those testing hooks out of the public API.
 
 ### Ownership and concurrency
