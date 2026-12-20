@@ -2,9 +2,17 @@ namespace WinHotspot;
 
 /// <summary>Publisher API presence and best-effort conflict checks. Null means unknown.
 /// Absence of visible conflicts does not establish adapter support or capacity.</summary>
+/// <param name="WindowsVersion">OS version reported by the current process.</param>
+/// <param name="ManagedPublisherApi">Whether Windows exposes the Wi-Fi Direct publisher type.</param>
+/// <param name="TetheringActive">True if tethering is active or transitioning. Null if the check failed.</param>
+/// <param name="DirectInterfaceActive">True if an active Wi-Fi Direct interface has IPv4. Null if unknown.</param>
 public sealed record ManagedCapabilities(string WindowsVersion, bool ManagedPublisherApi,
     bool? TetheringActive, bool? DirectInterfaceActive)
 {
+    /// <summary>Windows' reported P2P Mobile AP client maximum for a single interface, or null if
+    /// unavailable or ambiguous. This hint neither verifies Wi-Fi Direct capacity nor limits admission.</summary>
+    public int? ReportedMaxMobileApClients { get; init; }
+
     internal void CheckStartup()
     {
         if (!ManagedPublisherApi)
@@ -18,9 +26,37 @@ public sealed record ManagedCapabilities(string WindowsVersion, bool ManagedPubl
 
 /// <summary>A device in this publisher. SessionId changes on reconnect and is null while offline.
 /// RetryCloses counts attempts to close blocked retries, not verified disconnections.</summary>
+/// <param name="DeviceId">Publisher-local device identity for policy cancellation. A phone can change identity.</param>
+/// <param name="SessionId">Target for disconnect, block or schedule. Null while offline and replaced on rejoin.</param>
+/// <param name="Address">Observed IPv4 address, or null while unknown or offline. Never reuse for delayed actions.</param>
+/// <param name="GraceSeconds">Seconds remaining until scheduled release, rounded up. Zero if unscheduled.</param>
+/// <param name="BlockSeconds">Remaining active cooldown, rounded up. Zero during grace or when unblocked.</param>
+/// <param name="RetryCloses">Retry close attempts across policies since this device record was created.</param>
 public sealed record ManagedClient(Guid DeviceId, Guid? SessionId, string? Address,
-    int GraceSeconds, int BlockSeconds, int RetryCloses);
+    int GraceSeconds, int BlockSeconds, int RetryCloses)
+{
+    /// <summary>Use with CancelPolicy to avoid clearing a replacement policy. Null when no policy is active.</summary>
+    public Guid? PolicyId { get; init; }
+}
 /// <summary>ClientCount counts admitted handles. Devices also includes offline devices with pending policies.
 /// A null limit means automatic admission. HostAddress may be unknown until DHCP completes.</summary>
+/// <param name="State">Controller state, running or closed. For the final outcome await <see cref="ManagedHotspot.Termination"/>.</param>
+/// <param name="Limit">Software admission limit, or null for automatic. Existing clients can exceed a lowered limit.</param>
+/// <param name="ClientCount">Admitted handles, excluding pending requests and offline policies.</param>
+/// <param name="Devices">Tracked connections and offline devices with an active schedule or cooldown.</param>
+/// <param name="ConnectionErrors">Connection processing failures and rejected excess requests since startup.</param>
+/// <param name="CloseErrors">Handle close failures observed since startup.</param>
+/// <param name="HostAddress">Local IPv4 endpoint or best-effort interface hint. Null if unknown or ambiguous.</param>
 public sealed record ManagedStatus(string State, int? Limit, int ClientCount,
-    IReadOnlyList<ManagedClient> Devices, int ConnectionErrors, int CloseErrors, string? HostAddress);
+    IReadOnlyList<ManagedClient> Devices, int ConnectionErrors, int CloseErrors, string? HostAddress)
+{
+    /// <summary>Publisher-local change counter for PeerController.WaitForChangeAsync.</summary>
+    public long Revision { get; init; }
+}
+
+/// <summary>Shutdown outcome. When TimedOut is true, outstanding cleanup still holds the ownership lease.</summary>
+/// <param name="Reason">Terminal reason such as disposed, cancelled, acquisition_timeout, stop_failed or a Windows publisher status.</param>
+/// <param name="TimedOut">Whether cleanup exceeded the reporting deadline. Native work can continue afterward.</param>
+/// <param name="ConnectionErrors">Errors observed by the time shutdown reported its outcome.</param>
+/// <param name="CloseErrors">Failed handle closes observed by reporting time, even for an orderly stop.</param>
+public sealed record HotspotTermination(string Reason, bool TimedOut, int ConnectionErrors, int CloseErrors);

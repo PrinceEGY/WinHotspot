@@ -18,6 +18,11 @@ using var stop = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
 await using var ap = await ManagedHotspot.StartAsync("OfflineDemo", passphrase, 2, stop.Token);
 Console.WriteLine("Press Ctrl+C to stop.");
-while (await Task.WhenAny(ap.Completion, Task.Delay(1000)) != ap.Completion)
-    Console.WriteLine($"Clients: {ap.Clients.Status().ClientCount}");
-Console.WriteLine(await ap.Completion);
+while (true)
+{
+    var snapshot = ap.Clients.Status();
+    if (snapshot.State == "closed") break;
+    Console.WriteLine($"Tracked clients {snapshot.ClientCount}");
+    await ap.Clients.WaitForChangeAsync(snapshot.Revision);
+}
+Console.WriteLine(await ap.Termination);

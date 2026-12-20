@@ -4,20 +4,38 @@ WinHotspot provides an application-owned offline Wi-Fi Direct access point for o
 
 ## Reference the library
 
-Use a Windows target such as `net8.0-windows10.0.26100.0` or `net10.0-windows10.0.26100.0`. For compatibility down to Windows build 19041, set the runtime floor separately from the compile-time Windows SDK.
+Once version 0.1.0 is available on NuGet, run `dotnet add package WinHotspot --version 0.1.0` in your Windows project. If you downloaded the package from [GitHub Releases](https://github.com/PrinceEGY/WinHotspot/releases), add its folder as a local NuGet source first.
+
+Use a Windows target such as `net8.0-windows10.0.19041.0` or `net10.0-windows10.0.26100.0`. For compatibility down to Windows build 19041, set the runtime floor separately from the compile-time Windows SDK.
 
 ```xml
 <PropertyGroup>
-  <TargetFramework>net8.0-windows10.0.26100.0</TargetFramework>
+  <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
   <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
 </PropertyGroup>
 ```
 
-For a local build, run `dotnet pack src/WinHotspot -c Release -o artifacts/packages` from the repository root. Add that folder as a NuGet source and select the local prerelease of `WinHotspot` in your consuming project.
+To try a local build, run these commands in PowerShell 7.3+ from the repository root with the .NET 10 SDK installed. They create a fresh console project in a temporary directory and restore the local package. The default example validates input without using Windows networking.
+
+```powershell
+dotnet pack src/WinHotspot -c Release -o artifacts/packages
+$feed = (Resolve-Path ./artifacts/packages).Path
+$demo = [IO.Directory]::CreateTempSubdirectory('WinHotspotDemo-').FullName
+Copy-Item examples/Consumer/Consumer.csproj, examples/Consumer/Program.cs -Destination $demo
+$root = dotnet msbuild src/WinHotspot -getProperty:NuGetPackageRoot
+$refs = Get-ChildItem $root -Directory -Filter 'microsoft.*.ref' |
+    ForEach-Object { '--source'; $_.FullName }
+dotnet restore $demo --source $feed @refs --packages "$demo/packages"
+dotnet run --project $demo --no-restore
+```
+
+Expect a line ending in `Validation passed.` In your own Windows project, add a `PackageReference` to the same version of `WinHotspot` and include the local feed in your restore sources. Error NU1202 usually means the target lacks the Windows SDK version above.
 
 ## Check for conflicts
 
 `ManagedHotspot.Discover()` reads publisher API availability and known conflicts. A null conflict flag means the check was inconclusive. The library never starts, stops or reconfigures Windows tethering.
+
+`ManagedHotspot.Discover().ReportedMaxMobileApClients` is a nullable diagnostic hint from the system `netsh wlan show wirelesscapabilities` command. Run discovery off the UI thread. The probe waits up to three seconds and returns null for ambiguous, unsupported or unrecognized reports, including multiple Wi-Fi interfaces and localized field names. It runs only during explicit discovery. Leave `limit` null to allow automatic admission regardless of the reported value. Actual simultaneous capacity requires testing.
 
 ## Offline Wi-Fi Direct
 
@@ -29,16 +47,54 @@ using WinHotspot;
 static async Task<string> HostAsync(string secret, CancellationToken stop)
 {
     await using var owner = await ManagedHotspot.StartAsync("OfflineDemo", secret, 2, stop);
-    while (await Task.WhenAny(owner.Completion, Task.Delay(1000)) != owner.Completion)
-        Console.WriteLine(owner.Clients.Status().ClientCount);
-    return await owner.Completion;
+    while (true)
+    {
+        var state = owner.Clients.Status();
+        if (state.State == "closed") break;
+        Console.WriteLine(state.ClientCount);
+        await owner.Clients.WaitForChangeAsync(state.Revision);
+    }
+    var result = await owner.Termination;
+    Console.WriteLine($"Close errors {result.CloseErrors}, timed out {result.TimedOut}");
+    return result.Reason;
 }
 ```
 
 Capture `owner.Clients.Lookup(remoteAddress)` while the connection is current. Use its ID with `Disconnect`, `Block` or `Schedule`. An IP can be reassigned. A block closes handles reactively and cannot prevent association, guarantee capacity or replace application authentication. The software limit only controls admission of new handles. Turn off Windows Mobile Hotspot before starting a publisher.
 
-Catch `HotspotException` for validation and policy failures. Inspect `Code` programmatically. Handle cancellation, timeouts and Windows exceptions separately.
+Catch `HotspotException` for validation and policy failures. Inspect `Code` programmatically. Handle cancellation, timeouts and Windows exceptions separately. To stop by choice, cancel the owner's token or await `owner.DisposeAsync()` before awaiting `Termination`. Waiting for termination alone keeps a healthy owner running.
+
+## Safe operations
+
+Lookup accepts canonical IPv4 and IPv4-mapped addresses. It fails if any admitted endpoint is unknown, membership changes or no unique current match exists. Skip the action on failure. A lookup cannot authenticate the caller. For delayed cancellation keep both IDs from the original decision.
+
+```csharp
+static (Guid DeviceId, Guid PolicyId)? ScheduleRelease(ManagedHotspot owner, string remoteAddress)
+{
+    var clients = owner.Clients;
+    try
+    {
+        var session = clients.Lookup(remoteAddress);
+        var device = clients.Status().Devices.SingleOrDefault(d => d.SessionId == session);
+        if (device is null) return null; // The phone left during the lookup.
+        var policy = clients.SchedulePolicy(session, graceSeconds: 5, blockSeconds: 30);
+        return (device.DeviceId, policy);
+    }
+    catch (HotspotException e) when (e.Code is "no_unique_client" or "stale_session")
+    {
+        return null; // Skip this action. The address may already have a new owner.
+    }
+}
+```
+
+If the method returns a pair, save it with the same publisher. Later, use `owner.Clients.CancelPolicy(pair.DeviceId, pair.PolicyId)` to reverse just that decision. An expired or replaced policy raises `stale_policy`. An evicted idle record returns `unknown_device`. The older `Unblock(deviceId)` intentionally clears any active policy.
+
+Controller methods synchronize state internally. Endpoint reads and closes can synchronously call Windows. Avoid using them on a latency-sensitive UI thread. The change waiter coalesces notifications and wakes on stop. Countdown changes, DHCP updates and passive block expiry require a fresh snapshot.
+
+The string `Completion` remains available. Inspect `Termination` for cleanup errors and timeout status. The 10-second cleanup deadline can return `stop_failed` with outstanding work. Ownership is retained until that work drains, potentially until process exit. Use the CLI if your host must be able to terminate a wedged owner. A clean managed close cannot establish physical disassociation.
 
 ## Windows permissions
 
 For capability-restricted packaged hosts, declare `<DeviceCapability Name="proximity"/>` for [Wi-Fi Direct](https://learn.microsoft.com/en-us/uwp/api/windows.devices.wifidirect) in the package manifest as needed. The optional read-only [tethering conflict check](https://learn.microsoft.com/en-us/uwp/api/windows.networking.networkoperators.networkoperatortetheringmanager.createfromconnectionprofile) may be unavailable without `wiFiControl`. [AppContainer and full-trust requirements differ](https://learn.microsoft.com/en-us/windows/uwp/packaging/app-capability-declarations). The library cannot grant its host permissions. API presence cannot predict driver support or policy restrictions. Validate the intended deployment on the target hardware.
+
+The global named ownership event coordinates cooperating desktop processes. A different Windows security context may receive `access_denied` instead of `busy`. Restricted AppContainer environments may lack access to that namespace. Full-trust desktop deployment is the primary target. Validate the host, driver and packaging combination separately.

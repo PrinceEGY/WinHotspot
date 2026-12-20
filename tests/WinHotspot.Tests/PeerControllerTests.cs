@@ -4,9 +4,18 @@ public class PeerControllerTests
 {
     private sealed class Link(string? address) : ILink
     {
-        public bool Connected { get; set; } = true;
+        internal Func<bool>? Probe;
+        private bool connected = true;
+        public bool Connected { get => Probe?.Invoke() ?? connected; set => connected = value; }
         public string? Address { get; set; } = address;
-        public (string?, string?) ReadEndpoints() => (Address, null);
+        public Action? Reading;
+        public string? Local;
+        public (string?, string?) ReadEndpoints()
+        {
+            var captured = Address;
+            Reading?.Invoke();
+            return (captured, Local);
+        }
         public Action? Callback;
         public int Closed;
         public bool FailClose;
@@ -237,6 +246,7 @@ public class PeerControllerTests
     public async Task ValidateBeforeAccessingWindows()
     {
         Guard.Secret("fixture-123");
+        Assert.Throws<HotspotException>(() => Guard.Ssid("\uD800"));
         Assert.Throws<HotspotException>(() => Guard.Ssid(new string('ع', 17)));
         Assert.Throws<HotspotException>(() => Guard.Secret("test\rtest"));
         Assert.Throws<HotspotException>(() => New(0));
@@ -261,5 +271,257 @@ public class PeerControllerTests
         using (Guard.Acquire())
             Assert.Equal("busy", Assert.Throws<HotspotException>(() => Guard.Acquire()).Code);
         using var next = Guard.Acquire();
+    }
+
+    [Fact]
+    public async Task ConcurrentStatusCannotRevertALookup()
+    {
+        var p = New();
+        var a = await Join(p, "a");
+        var b = await Join(p, "b", "192.0.2.3");
+        using var paused = new ManualResetEventSlim();
+        using var resume = new ManualResetEventSlim();
+        a.Reading = () =>
+        {
+            a.Reading = null;
+            paused.Set();
+            resume.Wait(TimeSpan.FromSeconds(5));
+        };
+        var old = Task.Run(p.Status);
+        Assert.True(paused.Wait(TimeSpan.FromSeconds(5)));
+        a.Address = "192.0.2.4";
+        b.Address = null;
+        b.Reading = () => { b.Reading = null; resume.Set(); old.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult(); };
+        Assert.Equal("no_unique_client", Assert.Throws<HotspotException>(() => p.Lookup("192.0.2.2")).Code);
+        await old;
+    }
+
+    [Fact]
+    public async Task LookupValidatesAddressAndRechecksCandidate()
+    {
+        var p = New();
+        var a = await Join(p, "a", "192.0.2.8");
+        Assert.Equal(p.Lookup(a.Address!), p.Lookup("::ffff:192.0.2.8"));
+        foreach (var bad in new[] { "192.0.2.010", "192.0.520", "0xc0000208", "::1" })
+            Assert.Equal("invalid_argument", Assert.Throws<HotspotException>(() => p.Lookup(bad)).Code);
+        a.Local = "192.0.2.1";
+        Assert.Equal(a.Local, p.Status().HostAddress);
+        a.Reading = () => a.Address = "192.0.2.9";
+        Assert.Throws<HotspotException>(() => p.Lookup("192.0.2.8"));
+        a.Connected = false;
+        Assert.Throws<HotspotException>(() => p.Lookup("192.0.2.9"));
+        a.Callback!();
+        Assert.Null(p.Status().HostAddress);
+        Assert.Null(DirectLink.IPv4("169.254.4.5"));
+        Assert.Null(DirectLink.IPv4("fe80::1"));
+    }
+
+    [Theory]
+    [InlineData("192.0.2.2")]
+    [InlineData("192.0.2.4")]
+    [InlineData(null)]
+    public async Task LookupRejectsChangesOnANonmatchingLink(string? nextAddress)
+    {
+        var p = New();
+        var a = await Join(p, "a", "192.0.2.2");
+        var b = await Join(p, "b", "192.0.2.3");
+        var session = p.Lookup(a.Address!);
+        b.Reading = () =>
+        {
+            b.Reading = null;
+            b.Address = nextAddress; // Changed after the first read captured the old address.
+        };
+
+        Assert.Equal("no_unique_client", Assert.Throws<HotspotException>(() => p.Lookup(a.Address!)).Code);
+        Assert.Equal(0, a.Closed + b.Closed);
+        b.Address = "192.0.2.3";
+        Assert.Equal(session, p.Lookup(a.Address!));
+        p.Stop();
+    }
+
+    [Fact]
+    public async Task ReconcileBeforeDelayedDeparture()
+    {
+        var p = New();
+        var old = await Join(p, "a");
+        old.Connected = false;
+        var replacement = await Join(p, "a");
+        old.Callback!();
+        Assert.Equal(1, old.Closed);
+        Assert.Equal(0, replacement.Closed);
+        Assert.Equal(1, p.Status().ClientCount);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task QueuedRequestCannotCrossDeadline(int block)
+    {
+        var p = New();
+        var old = await Join(p, "a");
+        p.Schedule(p.Lookup(old.Address!), 1, block);
+        old.Callback!();
+        var source = new TaskCompletionSource<ILink>();
+        var first = p.ConnectAsync("a", () => source.Task);
+        bool acquired = false;
+        var queued = p.ConnectAsync("a", () => { acquired = true; return Task.FromResult<ILink>(new Link(null)); });
+        now = 3000;
+        source.SetResult(new Link(null));
+        await Task.WhenAll(first, queued);
+        Assert.False(acquired);
+        Assert.Empty(p.Status().Devices);
+    }
+
+    [Fact]
+    public async Task ExplicitUnblockSupersedesQueuedRejections()
+    {
+        var p = New();
+        await Join(p, "a");
+        var a = Assert.Single(p.Status().Devices);
+        p.Block(a.SessionId!.Value, 120);
+        var first = new TaskCompletionSource<ILink>();
+        var request = p.ConnectAsync("a", () => first.Task);
+        bool acquired = false;
+        var queued = p.ConnectAsync("a", () => { acquired = true; return Task.FromResult<ILink>(new Link(null)); });
+        p.Unblock(a.DeviceId);
+        var link = new Link(null);
+        first.SetResult(link);
+        await Task.WhenAll(request, queued);
+        Assert.False(acquired);
+        Assert.Equal(0, link.Closed);
+        Assert.Equal(1, p.Status().ClientCount);
+    }
+
+    [Fact]
+    public async Task ChurnPreservesPoliciesAndBoundsIdleHistory()
+    {
+        var p = New();
+        await Join(p, "a");
+        p.Block(p.Lookup("192.0.2.2"), 60);
+        var idle = await Join(p, "idle");
+        var original = p.Status().Devices.Single(d => d.SessionId.HasValue).DeviceId;
+        idle.Callback!();
+        for (int i = 0; i < 2000; i++)
+        {
+            now++;
+            (await Join(p, i.ToString())).Callback!();
+        }
+        await Join(p, "idle");
+        Assert.Equal(original, p.Status().Devices.Single(d => d.SessionId.HasValue).DeviceId);
+        Assert.InRange(p.RetainedCount, 1, 256);
+        Assert.Equal(1, (await Join(p, "a")).Closed);
+    }
+
+    [Fact]
+    public async Task ConditionalCancellationProtectsReplacementPolicy()
+    {
+        var p = New();
+        await Join(p, "a");
+        var a = Assert.Single(p.Status().Devices);
+        var schedule = p.SchedulePolicy(a.SessionId!.Value, 1, 10);
+        now = 2000;
+        Assert.Equal(schedule, Assert.Single(p.Status().Devices).PolicyId);
+        p.CancelPolicy(a.DeviceId, schedule);
+        await Join(p, "a");
+        var block = p.BlockPolicy(p.Lookup("192.0.2.2"), 60);
+        Assert.Equal("stale_policy", Assert.Throws<HotspotException>(() => p.CancelPolicy(a.DeviceId, schedule)).Code);
+        Assert.Equal(block, Assert.Single(p.Status().Devices).PolicyId);
+        now += 60000;
+        Assert.Equal("stale_policy", Assert.Throws<HotspotException>(() => p.CancelPolicy(a.DeviceId, block)).Code);
+    }
+
+    [Fact]
+    public async Task DepartureDuringConnectionProbeDoesNotLoseReplacement()
+    {
+        var p = New();
+        var old = await Join(p, "a");
+        old.Probe = () => { old.Callback!(); throw new ObjectDisposedException("old"); };
+        var replacement = await Join(p, "a");
+        Assert.Equal(0, p.Status().ConnectionErrors);
+        Assert.Equal(1, p.Status().ClientCount);
+        Assert.Equal(0, replacement.Closed);
+        Assert.Equal(1, old.Closed);
+    }
+
+    [Fact]
+    public async Task WaitForChangeDoesNotMissRacesOrRunConsumersUnderTheLock()
+    {
+        var p = New();
+        var before = p.Status().Revision;
+        var waiter = p.WaitForChangeAsync(before);
+        Assert.False(waiter.IsCompleted);
+        await Join(p, "a");
+        var joined = await waiter.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.True(joined > before);
+        p.Schedule(p.Lookup("192.0.2.2"), 5);
+        Assert.True(await p.WaitForChangeAsync(joined) > joined);
+        var stopped = p.WaitForChangeAsync(p.Status().Revision);
+        p.Stop();
+        await stopped.WaitAsync(TimeSpan.FromSeconds(2));
+    }
+
+    [Fact]
+    public async Task SimultaneousArrivalsRespectFinalSlot()
+    {
+        var p = New(1);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var links = new[] { new Link("192.0.2.1"), new Link("192.0.2.2") };
+        var requests = links.Select((link, i) => p.ConnectAsync(i.ToString(), async () =>
+        {
+            await release.Task;
+            return link;
+        })).ToArray();
+        release.SetResult();
+        await Task.WhenAll(requests);
+        Assert.Equal(1, p.Status().ClientCount);
+        Assert.Equal(1, links.Sum(l => l.Closed));
+        p.Stop();
+        Assert.All(links, link => Assert.Equal(1, link.Closed));
+    }
+
+    [Theory]
+    [InlineData(123, 1)]
+    [InlineData(456, 2)]
+    [InlineData(789, null)]
+    public async Task SeededChurnPreservesOwnership(int seed, int? limit)
+    {
+        var p = New(limit);
+        var random = new Random(seed);
+        var owned = new List<Link>();
+        var stale = new List<Guid>();
+        for (int i = 0; i < 600; i++)
+        {
+            now += random.Next(1000);
+            var snapshot = p.Status();
+            var active = snapshot.Devices.Where(d => d.SessionId.HasValue).ToArray();
+            Assert.Equal(active.Length, snapshot.ClientCount);
+            Assert.Equal(active.Length, active.Select(d => d.SessionId).Distinct().Count());
+            Assert.True(active.Length <= (limit ?? 12));
+            if (stale.Count > 0)
+                Assert.Throws<HotspotException>(() => p.Disconnect(stale[random.Next(stale.Count)]));
+            if (active.Length == 0 || random.Next(2) == 0)
+            {
+                var n = random.Next(12);
+                await p.ConnectAsync(n.ToString(), () =>
+                {
+                    var link = new Link($"192.0.2.{n + 1}");
+                    owned.Add(link);
+                    return Task.FromResult<ILink>(link);
+                });
+                continue;
+            }
+            var current = active[random.Next(active.Length)];
+            var id = current.SessionId!.Value;
+            if (current.PolicyId.HasValue) p.CancelPolicy(current.DeviceId, current.PolicyId.Value);
+            else if (random.Next(2) == 0) p.Schedule(id, 2, 2);
+            else
+            {
+                if (random.Next(2) == 0) p.Disconnect(id);
+                else p.Block(id, 3);
+                stale.Add(id);
+            }
+        }
+        p.Stop();
+        Assert.All(owned, link => Assert.Equal(1, link.Closed));
     }
 }

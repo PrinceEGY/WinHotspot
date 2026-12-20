@@ -1,54 +1,56 @@
 """Python 3.9+. Simulates by default. Pass --live to start a real offline AP."""
+from __future__ import annotations
+
+import argparse
 import asyncio
 from getpass import getpass
-import json
 from pathlib import Path
-import sys
+from typing import Optional, Sequence
+
+try:
+    from winhotspot import DEFAULT_EXECUTABLE, WinHotspotClient
+except ImportError:
+    from .winhotspot import DEFAULT_EXECUTABLE, WinHotspotClient
 
 
-async def demo(exe: Path, live: bool = False) -> None:
+async def demo(exe: Path = DEFAULT_EXECUTABLE, live: bool = False) -> None:
     secret = getpass("AP passphrase: ") if live else "fixture-only"
-    args = ["session"] if live else ["session", "--simulate"]
-    proc = await asyncio.create_subprocess_exec(
-        str(exe), *args, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE
-    )
-
-    async def call(op, **params):
-        # One outstanding request. After a timeout, discard this process and pipe.
-        line = json.dumps(dict(v=1, op=op, **params)) + "\n"
-        proc.stdin.write(line.encode("utf-8"))
-        await proc.stdin.drain()
-        raw = await asyncio.wait_for(proc.stdout.readline(), timeout=45)
-        if not raw:
-            raise RuntimeError("Hotspot owner exited before replying")
-        reply = json.loads(raw)
-        if reply["v"] != 1 or not reply["ok"]:
-            raise RuntimeError(reply.get("error", "Unsupported protocol version"))
-        return reply["data"]
-
-    try:
-        await call("start", ssid="OfflineDemo", passphrase=secret, limit=2)
+    async with WinHotspotClient(exe, simulate=not live) as client:
+        await client.start(ssid="OfflineDemo", passphrase=secret, limit=2)
         if live:
-            await asyncio.to_thread(input, "Connect a phone, then press Enter to list clients and stop. ")
+            await asyncio.to_thread(
+                input,
+                "Connect a phone, then press Enter to list clients and stop. ",
+            )
         else:
             address = "192.0.2.2"
-            await call("join", device="A", address=address)
-            session = await call("lookup", address=address)
-            await call("schedule", sessionId=session["sessionId"], graceSeconds=5, blockSeconds=30)
-            await call("advance", seconds=5)
-            await call("join", device="A", address=address)
-        print(await call("status"))
-        await call("stop")
-    finally:
-        proc.stdin.close()  # EOF also requests cleanup on errors.
-        try:
-            await asyncio.wait_for(proc.wait(), timeout=15)
-        except asyncio.TimeoutError:
-            proc.kill()
-            await proc.wait()
-            raise
+            await client.join("A", address)
+            session = await client.lookup(address)
+            await client.schedule(session["sessionId"], grace_seconds=5, block_seconds=30)
+            await client.advance(5)
+            await client.join("A", address)
+        print(await client.status())
+        await client.stop()
+
+
+def main(argv: Optional[Sequence[str]] = None) -> None:
+    parser = argparse.ArgumentParser(
+        description="WinHotspot session demo (simulates by default)."
+    )
+    parser.add_argument(
+        "--live",
+        action="store_true",
+        help="Start a real offline Wi-Fi Direct AP instead of simulating.",
+    )
+    parser.add_argument(
+        "--exe",
+        type=Path,
+        default=DEFAULT_EXECUTABLE,
+        help="Path to WinHotspot.Cli.exe.",
+    )
+    args = parser.parse_args(argv)
+    asyncio.run(demo(args.exe, live=args.live))
 
 
 if __name__ == "__main__":
-    cli = Path(__file__).resolve().parents[1] / "artifacts/win-x64/WinHotspot.Cli.exe"
-    asyncio.run(demo(cli, live=sys.argv[1:] == ["--live"]))
+    main()

@@ -14,6 +14,9 @@ TestResults/
 !.env.example
 .venv/
 __pycache__/
+*.egg-info/
+/build/
+/dist/
 *.py[cod]
 *.pfx
 *.p12

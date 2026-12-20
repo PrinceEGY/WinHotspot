@@ -1,35 +1,49 @@
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
-using Windows.Devices.WiFiDirect;
-using PublisherState = Windows.Devices.WiFiDirect.WiFiDirectAdvertisementPublisherStatus;
 
 namespace WinHotspot;
 
 /// <summary>A process-owned, autonomous Wi-Fi Direct legacy AP. Await disposal before starting another publisher.</summary>
 public sealed class ManagedHotspot : IAsyncDisposable
 {
-    private readonly WiFiDirectAdvertisementPublisher publisher = new();
-    private readonly WiFiDirectConnectionListener listener = new();
+    // Keep timed-out native owners rooted even if the caller drops its last reference.
+    private static readonly Dictionary<IDisposable, ManagedHotspot> drainingLeases = [];
+    private readonly IPublisherBackend backend;
+    private readonly TimeSpan shutdownTimeout;
+    private readonly TimeSpan acquisitionTimeout;
     private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource<string> end = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private readonly TaskCompletionSource halted = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly CancellationTokenSource stopping = new();
     private readonly object gate = new();
     private int requests;
     private bool closing;
-    private bool startCalled;
+    private readonly TaskCompletionSource<HotspotTermination> termination =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>Track connections and apply policies for this publisher's lifetime.</summary>
     public PeerController Clients { get; }
-    /// <summary>Completes after cleanup. Includes the terminal publisher status or cancellation reason.</summary>
+    /// <summary>Reports the terminal reason. stop_failed means cleanup failed or exceeded its deadline.</summary>
     public Task<string> Completion { get; private set; } = null!;
 
-    private ManagedHotspot(int? limit) => Clients = new(limit, () => Environment.TickCount64, () =>
-        DirectAddresses() is [var address] ? address : null);
+    /// <summary>Final diagnostics, including whether cleanup finished within the shutdown deadline.</summary>
+    public Task<HotspotTermination> Termination => termination.Task;
 
-    /// <summary>Check publisher API presence and visible conflicts without starting or changing a network.</summary>
-    public static ManagedCapabilities Discover()
+    private ManagedHotspot(int? limit, IPublisherBackend backend, Func<string?>? hint,
+        TimeSpan shutdownTimeout, TimeSpan acquisitionTimeout)
+    {
+        this.backend = backend;
+        this.shutdownTimeout = shutdownTimeout;
+        this.acquisitionTimeout = acquisitionTimeout;
+        Clients = new(limit, () => Environment.TickCount64, hint, automaticTimers: true);
+    }
+
+    /// <summary>Check publisher API presence, visible conflicts and reported capacity without changing
+    /// a network. The optional netsh probe can take several seconds. Call off the UI thread.</summary>
+    public static ManagedCapabilities Discover() =>
+        ProbeStartup() with { ReportedMaxMobileApClients = CapacityProbe.Read() };
+
+    private static ManagedCapabilities ProbeStartup()
     {
         Guard.Windows();
         return new(Environment.OSVersion.Version.ToString(),
@@ -54,7 +68,16 @@ public sealed class ManagedHotspot : IAsyncDisposable
         catch (NetworkInformationException) { return null; }
     }
 
-    /// <summary>The cancellation token controls the entire session, including startup.</summary>
+    /// <summary>Start a live offline Wi-Fi Direct access point and wait for the publisher to start.</summary>
+    /// <param name="ssid">Network name of 1–32 UTF-8 bytes, excluding control characters and all-whitespace names.</param>
+    /// <param name="passphrase">Secret of 8–63 printable ASCII characters. Keep it out of logs.</param>
+    /// <param name="limit">Positive software admission limit, or null to leave capacity to Windows.</param>
+    /// <param name="cancellationToken">Cancelling during startup interrupts the wait. Cancelling later stops the owner.</param>
+    /// <returns>The live owner. Keep it alive and use <c>await using</c> to stop it on scope exit.</returns>
+    /// <exception cref="HotspotException">Invalid settings, a visible conflict, unavailable API or failed publisher.</exception>
+    /// <exception cref="OperationCanceledException">Cancellation was requested before startup completed.</exception>
+    /// <exception cref="TimeoutException">The publisher did not signal readiness within 30 seconds.</exception>
+    /// <remarks>Startup can also raise native Windows exceptions. Readiness does not imply an assigned host address.</remarks>
     public static async Task<ManagedHotspot> StartAsync(string ssid, string passphrase,
         int? limit = null, CancellationToken cancellationToken = default)
     {
@@ -63,75 +86,79 @@ public sealed class ManagedHotspot : IAsyncDisposable
         if (limit is <= 0) throw new HotspotException("invalid_argument", "Limit must be positive or automatic.");
         cancellationToken.ThrowIfCancellationRequested();
         var lease = Guard.Acquire();
-        ManagedHotspot owner;
+        WindowsPublisherBackend backend;
         try
         {
-            Discover().CheckStartup();
-            owner = new(limit);
+            ProbeStartup().CheckStartup();
+            backend = new();
         }
         catch { lease.Dispose(); throw; }
+        return await StartCoreAsync(backend, lease, ssid, passphrase, limit, cancellationToken,
+            () => DirectAddresses() is [var address] ? address : null).ConfigureAwait(false);
+    }
 
-        owner.Completion = owner.RunAsync(lease);
+    internal static async Task<ManagedHotspot> StartCoreAsync(IPublisherBackend backend, IDisposable lease,
+        string ssid, string passphrase, int? limit, CancellationToken token, Func<string?>? hint = null,
+        TimeSpan? shutdownTimeout = null, TimeSpan? acquisitionTimeout = null)
+    {
+        var owner = new ManagedHotspot(limit, backend, hint, shutdownTimeout ?? TimeSpan.FromSeconds(10),
+            acquisitionTimeout ?? TimeSpan.FromSeconds(30));
+        // Even a synchronous terminal callback must not race backend startup or token registration.
+        var initialized = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        owner.Completion = owner.RunAsync(lease, initialized.Task);
         try
         {
-            var ad = owner.publisher.Advertisement;
-            ad.IsAutonomousGroupOwnerEnabled = true;
-            ad.LegacySettings.IsEnabled = true;
-            ad.LegacySettings.Ssid = ssid;
-            ad.LegacySettings.Passphrase.Password = passphrase;
-            owner.publisher.StatusChanged += owner.StatusChanged;
-            owner.listener.ConnectionRequested += owner.Requested;
-            cancellationToken.ThrowIfCancellationRequested();
-            owner.startCalled = true;
-            owner.publisher.Start();
-            await owner.ready.Task.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                backend.Start(ssid, passphrase, () => owner.ready.TrySetResult(), owner.Ended, owner.Requested);
+                owner.registration = token.Register(() => owner.Ended("cancelled"));
+            }
+            finally { initialized.TrySetResult(); }
+
+            await owner.ready.Task.WaitAsync(TimeSpan.FromSeconds(30), token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
             if (owner.end.Task.IsCompleted)
                 throw new HotspotException("publisher_failed", await owner.end.Task.ConfigureAwait(false));
-            lock (owner.gate)
-            {
-                if (!owner.closing)
-                    owner.registration = cancellationToken.Register(() => owner.end.TrySetResult("cancelled"));
-            }
             return owner;
         }
         catch
         {
             await owner.DisposeAsync().ConfigureAwait(false);
+            if (await owner.Completion.ConfigureAwait(false) == "stop_failed")
+                throw new HotspotException("publisher_failed", "Startup failed and cleanup was incomplete.");
             throw;
         }
     }
 
     private CancellationTokenRegistration registration;
 
-    private void StatusChanged(WiFiDirectAdvertisementPublisher sender,
-        WiFiDirectAdvertisementPublisherStatusChangedEventArgs args)
+    private void Ended(string reason)
     {
-        if (args.Status == PublisherState.Started) ready.TrySetResult();
-        if (args.Status is PublisherState.Aborted or PublisherState.Stopped)
-        {
-            var reason = $"{args.Status} ({args.Error})";
-            end.TrySetResult(reason);
-            ready.TrySetResult();
-            halted.TrySetResult();
-        }
+        end.TrySetResult(reason);
+        ready.TrySetResult();
     }
 
-    private async void Requested(WiFiDirectConnectionListener sender, WiFiDirectConnectionRequestedEventArgs args)
+    private async Task Requested(Func<IIncomingRequest> open)
     {
         lock (gate)
         {
-            if (closing) return;
+            if (closing || end.Task.IsCompleted) return;
             requests++;
         }
         try
         {
-            using var request = args.GetConnectionRequest();
-            var id = request.DeviceInformation.Id;
-            await Clients.ConnectAsync(id, async () =>
+            using var request = open();
+            await Clients.ConnectAsync(request.Id, async () =>
             {
-                stopping.Token.ThrowIfCancellationRequested();
-                var device = await WiFiDirectDevice.FromIdAsync(id).AsTask(stopping.Token).ConfigureAwait(false);
-                return new DirectLink(device ?? throw new InvalidOperationException());
+                using var attempt = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);
+                attempt.CancelAfter(acquisitionTimeout);
+                // A stalled native call still owns its request until it returns. Never abandon a late handle.
+                await using var deadline = new Timer(_ =>
+                {
+                    if (!stopping.IsCancellationRequested) Ended("acquisition_timeout");
+                }, null, acquisitionTimeout + TimeSpan.FromSeconds(5), Timeout.InfiniteTimeSpan);
+                return await request.AcquireAsync(attempt.Token).ConfigureAwait(false);
             }).ConfigureAwait(false);
         }
         catch { Clients.Error(); }
@@ -142,49 +169,53 @@ public sealed class ManagedHotspot : IAsyncDisposable
         }
     }
 
-    private async Task<string> RunAsync(IDisposable lease)
+    private async Task<string> RunAsync(IDisposable lease, Task initialized)
     {
-        using var timer = new Timer(_ => Clients.Tick(), null, 100, 100);
         var reason = await end.Task.ConfigureAwait(false);
+        await initialized.ConfigureAwait(false);
         lock (gate)
         {
             closing = true;
             if (requests == 0) drained.TrySetResult();
         }
-        try
+        registration.Dispose();
+        var close = Clients.BeginStop();
+        lock (drainingLeases) drainingLeases.Add(lease, this);
+        var cleanup = CleanupAsync(lease, close);
+        bool timedOut = false;
+        bool clean = false;
+        try { clean = await cleanup.WaitAsync(shutdownTimeout).ConfigureAwait(false); }
+        catch (TimeoutException)
         {
-            registration.Dispose();
-            await timer.DisposeAsync().ConfigureAwait(false);
-            try { listener.ConnectionRequested -= Requested; } catch { Clients.Error(); }
-            Clients.Stop();
-            try { stopping.Cancel(); } catch { Clients.Error(); }
-            try
-            {
-                if (startCalled && publisher.Status is not (PublisherState.Aborted or PublisherState.Stopped))
-                {
-                    publisher.Stop();
-                    await halted.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-                }
-            }
-            catch { reason = "stop_failed"; }
-            try { publisher.StatusChanged -= StatusChanged; } catch { Clients.Error(); }
-            try
-            {
-                await drained.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-                stopping.Dispose();
-            }
-            catch (TimeoutException)
-            {
-                // A late acquisition still observes Clients.Stop() and disposes the returned handle.
-                _ = drained.Task.ContinueWith(_ => stopping.Dispose(), TaskScheduler.Default);
-                reason = "stop_failed";
-            }
-            return reason;
+            // Cleanup retains the lease until all outstanding calls actually finish.
+            timedOut = true;
         }
-        finally { lease.Dispose(); }
+        if (!clean) reason = "stop_failed";
+        termination.TrySetResult(new(reason, timedOut, Clients.ConnectionErrors, Clients.CloseErrors));
+        return reason;
     }
 
-    /// <summary>Stop the publisher and release owned connections. Check Completion for the terminal reason.</summary>
+    private async Task<bool> CleanupAsync(IDisposable lease, Action close)
+    {
+        var success = true;
+        try
+        {
+            // A synchronous native close must not prevent cancellation or publisher stop.
+            await Task.WhenAll(Task.Run(backend.StopAsync), Task.Run(close), stopping.CancelAsync(),
+                Clients.Drained, drained.Task).ConfigureAwait(false);
+        }
+        catch { Clients.Error(); success = false; }
+        finally
+        {
+            try { backend.Dispose(); } catch { Clients.Error(); success = false; }
+            stopping.Dispose();
+            lease.Dispose();
+            lock (drainingLeases) drainingLeases.Remove(lease);
+        }
+        return success;
+    }
+
+    /// <summary>Stop hosting. Inspect Termination before attempting to start a replacement owner.</summary>
     public async ValueTask DisposeAsync()
     {
         end.TrySetResult("disposed");

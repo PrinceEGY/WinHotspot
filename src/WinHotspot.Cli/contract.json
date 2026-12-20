@@ -1,0 +1,276 @@
+{
+  "protocolVersion": 1,
+  "commands": {
+    "help": "Show usage or run help <operation> for one session operation.",
+    "describe": "Print the machine-readable v1 contract without accessing hardware.",
+    "capabilities": "Inspect Wi-Fi Direct API presence, conflicts and reported Mobile AP capacity without starting an AP.",
+    "session": "Own a managed offline AP via v1 JSON lines on redirected stdin/stdout. --simulate uses fakes."
+  },
+  "options": {
+    "all": [
+      "--json"
+    ],
+    "session": [
+      "--simulate"
+    ]
+  },
+  "session": {
+    "simulationExample": [
+      { "v": 1, "op": "start", "ssid": "Demo", "passphrase": "fixture-only" },
+      { "v": 1, "op": "join", "device": "A", "address": "192.0.2.2" },
+      { "v": 1, "op": "lookup", "address": "192.0.2.2" },
+      { "v": 1, "op": "stop" }
+    ],
+    "framing": "Strict UTF-8 JSONL (optional initial BOM, 64 KiB max request), one reply per request, EOF disposes",
+    "required": [
+      "v=1",
+      "op"
+    ],
+    "limit": "positive integer or null for automatic",
+    "seconds": "1..86400, optional blockSeconds defaults to 0"
+  },
+  "capabilities": {
+    "managed": "Offline Wi-Fi Direct legacy AP",
+    "minimumWindowsBuild": 19041,
+    "internetSharing": false,
+    "blocking": "reactive",
+    "physicalCapacity": "unknown",
+    "clientLimit": "software",
+    "requiresOwner": true
+  },
+  "exits": {
+    "success": 0,
+    "input": 2,
+    "unavailable": 3,
+    "conflict": 4,
+    "failure": 5,
+    "cancelled": 130
+  },
+  "errors": {
+    "invalid_argument": { "exit": 2, "description": "Invalid CLI flags, missing/unknown fields, invalid value or request exceeding maxRequestBytes." },
+    "invalid_json": { "exit": 2, "description": "Malformed JSON, invalid UTF-8, invalid Unicode surrogate, duplicate property or non-object request." },
+    "invalid_version": { "exit": 2, "description": "Missing or unsupported protocol version (expected numeric v=1)." },
+    "unsupported": { "exit": 3, "description": "Windows version or Wi-Fi Direct publisher API unavailable." },
+    "access_denied": { "exit": 3, "description": "Insufficient app capabilities, Windows policy or permissions." },
+    "busy": { "exit": 4, "description": "Session already started, another owner holds the radio, or conflicting tethering/Wi-Fi Direct interface is active." },
+    "closed": { "exit": 4, "description": "Session has not started or is already closed." },
+    "no_unique_client": { "exit": 4, "description": "Address is missing, changing or ambiguous." },
+    "stale_session": { "exit": 4, "description": "Connection sessionId is no longer active." },
+    "stale_policy": { "exit": 4, "description": "Policy expired or was replaced." },
+    "unknown_device": { "exit": 4, "description": "DeviceId is unknown in this session." },
+    "scheduled": { "exit": 4, "description": "Device already has a pending scheduled release; cancel it first." },
+    "publisher_failed": { "exit": 5, "description": "Wi-Fi Direct publisher aborted, stopped unexpectedly or failed to stop." },
+    "operation_failed": { "exit": 5, "description": "Unexpected backend failure." },
+    "timeout": { "exit": 5, "description": "Operation timed out." },
+    "cancelled": { "exit": 130, "description": "Operation cancelled." }
+  },
+  "schemas": {
+    "envelope": {
+      "request": {
+        "v": 1,
+        "op": "string",
+        "unknownFields": false,
+        "duplicateProperties": false
+      },
+      "success": {
+        "v": 1,
+        "ok": true,
+        "data": "object"
+      },
+      "error": {
+        "v": 1,
+        "ok": false,
+        "error": {
+          "code": "string",
+          "message": "string",
+          "exit": "integer"
+        }
+      }
+    },
+    "responses": {
+      "capabilities": {
+        "windowsVersion": "string",
+        "managedPublisherApi": "boolean",
+        "tetheringActive": "boolean|null",
+        "directInterfaceActive": "boolean|null",
+        "reportedMaxMobileApClients": "integer|null"
+      },
+      "snapshot": {
+        "state": "running|closed",
+        "limit": "integer|null",
+        "clientCount": "integer",
+        "revision": "integer",
+        "devices": "device[]",
+        "connectionErrors": "integer",
+        "closeErrors": "integer",
+        "hostAddress": "ipv4|null"
+      },
+      "device": {
+        "deviceId": "uuid",
+        "policyId": "uuid|null",
+        "sessionId": "uuid|null",
+        "address": "ipv4|null",
+        "graceSeconds": "integer",
+        "blockSeconds": "integer",
+        "retryCloses": "integer"
+      },
+      "lookup": {
+        "sessionId": "uuid"
+      },
+      "stop": {
+        "state": "closed",
+        "connectionErrors": "integer",
+        "closeErrors": "integer"
+      }
+    },
+    "operations": {
+      "start": {
+        "summary": "Start the owner once. Keep stdin open. Omit limit or use null for automatic admission.",
+        "request": {
+          "ssid": "string",
+          "passphrase": "string",
+          "limit?": "integer|null"
+        },
+        "response": "snapshot"
+      },
+      "status": {
+        "summary": "Refresh the snapshot. Addresses may be null during DHCP.",
+        "request": {},
+        "response": "snapshot"
+      },
+      "lookup": {
+        "summary": "Capture the current sessionId for a unique IPv4 address before starting delayed work.",
+        "request": {
+          "address": "ipv4"
+        },
+        "response": "lookup"
+      },
+      "disconnect": {
+        "summary": "Close this session once. A reconnect gets a new sessionId.",
+        "request": {
+          "sessionId": "uuid"
+        },
+        "response": "snapshot"
+      },
+      "block": {
+        "summary": "Close the session and reactively close retries for 1 to 86400 seconds.",
+        "request": {
+          "sessionId": "uuid",
+          "seconds": "integer"
+        },
+        "response": "snapshot"
+      },
+      "unblock": {
+        "summary": "Clear a block or schedule. Supply policyId to protect a newer policy.",
+        "request": {
+          "deviceId": "uuid",
+          "policyId?": "uuid"
+        },
+        "response": "snapshot"
+      },
+      "schedule": {
+        "summary": "Release after 1 to 86400 seconds of grace. Optional blockSeconds defaults to zero.",
+        "request": {
+          "sessionId": "uuid",
+          "graceSeconds": "integer",
+          "blockSeconds?": "integer"
+        },
+        "response": "snapshot"
+      },
+      "cancel": {
+        "summary": "Cancel a schedule or block. Send both IDs when cancelling delayed work.",
+        "request": {
+          "deviceId": "uuid",
+          "policyId?": "uuid"
+        },
+        "response": "snapshot"
+      },
+      "policy": {
+        "summary": "Change the admission limit without restarting. Use null to remove the limit.",
+        "request": {
+          "limit": "integer|null"
+        },
+        "response": "snapshot"
+      },
+      "stop": {
+        "summary": "Close the publisher, return final error counts and exit.",
+        "request": {},
+        "response": "stop"
+      },
+      "join": {
+        "summary": "Simulate a phone requesting a connection at a canonical IPv4 address.",
+        "request": {
+          "device": "string",
+          "address": "ipv4"
+        },
+        "response": "snapshot",
+        "simulationOnly": true
+      },
+      "leave": {
+        "summary": "Simulate the departure of a connected phone.",
+        "request": {
+          "device": "string"
+        },
+        "response": "snapshot",
+        "simulationOnly": true
+      },
+      "advance": {
+        "summary": "Move the simulated clock forward by 1 to 86400 seconds.",
+        "request": {
+          "seconds": "integer"
+        },
+        "response": "snapshot",
+        "simulationOnly": true
+      }
+    }
+  },
+  "constraints": {
+    "encoding": "strict UTF-8 (optional initial BOM, LF or CRLF, rejects unpaired surrogates)",
+    "duplicateProperties": false,
+    "unknownFields": false,
+    "ssid": {
+      "minUtf8Bytes": 1,
+      "maxUtf8Bytes": 32,
+      "allowControlCharacters": false,
+      "allowWhitespaceOnly": false
+    },
+    "passphrase": {
+      "minLength": 8,
+      "maxLength": 63,
+      "charset": "printable ASCII (0x20..0x7E)",
+      "secret": true
+    },
+    "limit": {
+      "min": 1,
+      "max": 2147483647,
+      "nullable": true,
+      "nullMeaning": "automatic"
+    },
+    "durationSeconds": {
+      "min": 1,
+      "max": 86400
+    },
+    "blockSeconds": {
+      "min": 0,
+      "max": 86400,
+      "defaultValue": 0,
+      "zeroMeaning": "disconnect only"
+    },
+    "address": {
+      "format": "canonical dotted-quad IPv4 or ::ffff: followed by canonical IPv4",
+      "rejectLeadingZeros": true,
+      "rejectOctal": true
+    },
+    "device": {
+      "nonWhitespace": true,
+      "simulationOnly": true
+    },
+    "ids": {
+      "format": "uuid",
+      "deviceIdScope": "publisher-local",
+      "sessionIdScope": "active connection",
+      "policyIdScope": "active schedule or cooldown",
+      "delayedActions": "Capture sessionId at lookup. Use deviceId and policyId together for delayed cancellation."
+    }
+  }
+}

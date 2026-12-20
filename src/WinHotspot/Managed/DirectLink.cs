@@ -21,14 +21,17 @@ internal sealed class DirectLink(WiFiDirectDevice device) : ILink
         {
             foreach (var pair in device.GetConnectionEndpointPairs())
             {
-                if (!IPAddress.TryParse(pair.RemoteHostName?.RawName, out var ip) ||
-                    ip.AddressFamily != AddressFamily.InterNetwork) continue;
-                return (ip.ToString(), pair.LocalHostName?.RawName);
+                if (IPv4(pair.RemoteHostName?.RawName) is { } address)
+                    return (address, IPv4(pair.LocalHostName?.RawName));
             }
         }
         catch { /* Endpoint discovery can fail before DHCP completes. Keep the link. */ }
         return (null, null);
     }
+
+    internal static string? IPv4(string? name) =>
+        IPAddress.TryParse(name, out var ip) && ip.AddressFamily == AddressFamily.InterNetwork &&
+        !ip.ToString().StartsWith("169.254.", StringComparison.Ordinal) ? ip.ToString() : null;
 
     private void Changed(WiFiDirectDevice sender, object args)
     {

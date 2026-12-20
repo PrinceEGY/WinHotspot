@@ -1,51 +1,90 @@
+using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using WinHotspot;
 using static CliOutput;
 
 internal static class CommandCatalog
 {
-    internal static readonly Dictionary<string, string> Commands = new()
-    {
-        ["help"] = "Show usage, options and session commands.",
-        ["describe"] = "Print the machine-readable v1 contract without accessing hardware.",
-        ["capabilities"] = "Inspect Wi-Fi Direct publisher API presence and possible conflicts without starting an AP.",
-        ["session"] = "Own a managed offline AP via v1 JSON lines on redirected stdin/stdout. --simulate uses fakes."
-    };
-    private static readonly Dictionary<string, string[]> Fields = new()
-    {
-        ["start"] = ["ssid", "passphrase", "limit?"],
-        ["status"] = [], ["lookup"] = ["address"], ["disconnect"] = ["sessionId"],
-        ["block"] = ["sessionId", "seconds"], ["unblock"] = ["deviceId"],
-        ["schedule"] = ["sessionId", "graceSeconds", "blockSeconds?"],
-        ["cancel"] = ["deviceId"], ["policy"] = ["limit"], ["stop"] = [],
-        ["join"] = ["device", "address"], ["leave"] = ["device"], ["advance"] = ["seconds"]
-    };
+    internal static readonly JsonObject Contract;
+    private static readonly Dictionary<string, string[]> Fields = new();
+    private static readonly HashSet<string> SimulationOnly = [];
 
-    internal static readonly object Contract = new
+    static CommandCatalog()
     {
-        commands = Commands,
-        options = new { all = new[] { "--json" }, session = new[] { "--simulate" } },
-        session = new { framing = "UTF-8 JSONL, one reply per request, EOF disposes", required = new[] { "v=1", "op" },
-            fields = Fields, simulationOnly = new[] { "join", "leave", "advance" },
-            limit = "positive integer or null for automatic", seconds = "1..86400, optional blockSeconds defaults to 0" },
-        capabilities = new { managed = "Offline Wi-Fi Direct legacy AP", minimumWindowsBuild = 19041,
-            internetSharing = false, blocking = "reactive", physicalCapacity = "unknown",
-            clientLimit = "software", requiresOwner = true },
-        exits = new { success = 0, input = 2, unavailable = 3, conflict = 4, failure = 5, cancelled = 130 }
-    };
+        using var stream = typeof(CommandCatalog).Assembly.GetManifestResourceStream("contract.json")!;
+        Contract = JsonNode.Parse(stream)!.AsObject();
+        Contract["implementationVersion"] = ReadImplementationVersion();
+        Contract["constraints"]!["maxRequestBytes"] = Session.MaxRequestBytes;
+        var session = Contract["session"]!;
+        session["maxRequestBytes"] = Session.MaxRequestBytes;
+        var fields = new JsonObject();
+        var simulation = new JsonArray();
+        foreach (var (op, schema) in Contract["schemas"]!["operations"]!.AsObject())
+        {
+            // Use the same field keys for validation and help. Expand optional
+            // markers into the descriptive type strings used by v1 discovery.
+            var request = schema!["request"]!.AsObject();
+            var keys = request.Select(pair => pair.Key).ToArray();
+            var types = new JsonObject();
+            foreach (var (key, type) in request)
+                types[key.TrimEnd('?')] = type!.GetValue<string>() + (key.EndsWith('?') ? " (optional)" : "");
+            schema["request"] = types;
+            Fields.Add(op, keys);
+            fields[op] = new JsonArray(keys.Select(k => (JsonNode?)k).ToArray());
+            if (schema["simulationOnly"]?.GetValue<bool>() == true)
+            {
+                SimulationOnly.Add(op);
+                simulation.Add((JsonNode?)op);
+            }
+        }
+        session["fields"] = fields;
+        session["simulationOnly"] = simulation;
+    }
 
-    internal static void Help()
+    internal static int ExitCode(string code) => Contract["errors"]![code]?["exit"]?.GetValue<int>() ?? 5;
+
+    private static string ReadImplementationVersion() =>
+        typeof(CommandCatalog).Assembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+        ?? typeof(CommandCatalog).Assembly.GetName().Version?.ToString()
+        ?? "0.0.0";
+
+    internal static void Help(string? operation = null)
     {
-        Console.WriteLine("WinHotspot.Cli COMMAND [--json] [options]\n");
-        foreach (var c in Commands) Console.WriteLine($"  {c.Key,-14}{c.Value}");
+        if (operation != null)
+        {
+            if (!Fields.ContainsKey(operation)) throw Invalid("Unknown session operation. Run help to list operations.");
+            var schema = Contract["schemas"]!["operations"]![operation]!.AsObject();
+            if (UseJson) { Reply(schema); return; }
+            Console.WriteLine($"{operation}  {schema["summary"]}");
+            Console.WriteLine(SimulationOnly.Contains(operation)
+                ? "Simulation only. Use session --simulate."
+                : "Send one JSON line to the running session process.");
+            Console.WriteLine($"  v = 1\n  op = \"{operation}\"");
+            foreach (var field in schema["request"]!.AsObject())
+                Console.WriteLine($"  {field.Key,-16}{field.Value}");
+            Console.WriteLine($"Success data: {schema["response"]}. Run describe for constraints and response fields.");
+            return;
+        }
+        if (UseJson) { Reply(Contract); return; }
+        Console.WriteLine($"WinHotspot.Cli {Contract["implementationVersion"]}   JSON protocol v1");
+        Console.WriteLine("Usage: WinHotspot.Cli COMMAND [--json] [options]\n");
+        foreach (var c in Contract["commands"]!.AsObject()) Console.WriteLine($"  {c.Key,-14}{c.Value}");
         Console.WriteLine("""
 
-        Start one session process. Send UTF-8 JSON lines through private redirected stdin.
+        Start one session process. Send strict UTF-8 JSON lines (max 64 KiB) through private redirected stdin.
         Send the passphrase only in the start request. Keep stdin open while hosting.
-        Session operations below require v=1 and op. Send start first. Limit is a positive integer or null (auto).
-        Use session --simulate for offline join/leave/advance. EOF or stop closes the publisher.
+        Send start first. Limit is a positive integer or null (auto). EOF or stop closes the publisher.
+        For one operation run WinHotspot.Cli help schedule. A trailing ? means optional.
+
+        Session operations
         """);
-        foreach (var op in Fields) Console.WriteLine($"  {op.Key,-14}{string.Join(" ", op.Value)}");
+        foreach (var (op, fields) in Fields)
+            Console.WriteLine($"  {op,-14}{string.Join(" ", fields)}{(SimulationOnly.Contains(op) ? "  [simulation only]" : "")}");
+        Console.WriteLine("\nOffline example: pipe these lines to WinHotspot.Cli session --simulate");
+        foreach (var request in Contract["session"]!["simulationExample"]!.AsArray())
+            Console.WriteLine(request!.ToJsonString());
     }
 
     internal static string Validate(JsonElement request, bool simulated)
@@ -55,12 +94,16 @@ internal static class CommandCatalog
             v.ValueKind != JsonValueKind.Number || !v.TryGetInt32(out var n) || n != 1)
             throw new HotspotException("invalid_version", "Expected numeric v=1.");
         if (!request.TryGetProperty("op", out var name) || name.ValueKind != JsonValueKind.String ||
-            name.GetString() is not { } op || !Fields.TryGetValue(op, out var fields) ||
-            (!simulated && op is "join" or "leave" or "advance")) throw Invalid();
+            name.GetString() is not { } op || !Fields.TryGetValue(op, out var fields))
+            throw Invalid("Expected a known session operation in 'op'. Run describe for the list.");
+        if (!simulated && SimulationOnly.Contains(op)) throw Invalid($"'{op}' requires session --simulate.");
+        // Only interpolate catalog keys. Unknown names and values can contain secrets.
         if (request.EnumerateObject().Any(p => p.Name is not ("v" or "op") &&
-            !fields.Any(field => field.TrimEnd('?') == p.Name))) throw Invalid();
+            !fields.Any(field => field.TrimEnd('?') == p.Name)))
+            throw Invalid($"Unexpected field for '{op}'. Run help {op} for accepted fields.");
         foreach (var key in fields)
-            if (!key.EndsWith('?') && !request.TryGetProperty(key, out _)) throw Invalid();
+            if (!key.EndsWith('?') && !request.TryGetProperty(key, out _))
+                throw Invalid($"'{op}' requires the '{key}' field.");
         return op;
     }
 }
