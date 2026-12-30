@@ -31,6 +31,12 @@ A and B identify the first and second phones to join. The other phone kept its s
 
 The temporary endpoint accepted traffic only from currently tracked addresses. This test measures continuity on the other phone. It cannot establish whether packets crossed during a blocked retry, prove radio disassociation, or measure physical slot recovery. Repeat using the [manual checklist](validation.md) before generalizing to other configurations.
 
+## Group owner discovery
+
+On 2026-12-30, a development x64 CLI on Windows build 26200 with an Intel Wi-Fi 7 BE200 (driver 24.10.0.4) reported a ready group owner on channel 149 before a phone joined. The port exposed a GUID, preferred IPv4 address, IPv4 and IPv6 indexes and a scoped IPv6 link-local address. The frequency query was inconclusive, so band was null. Discovery reported an active Direct interface while hosting and no active Direct interface after stop.
+
+The phone could not see the SSID on channels 153 or 149. No driver settings were changed. This run verified local interface reporting and cleanup only. Peer address reporting and traffic require a successful join.
+
 ## CLI deployment
 
 Release archives use untrimmed builds. The CLI uses source-generated JSON metadata and embeds the v1 command catalog. An experimental trimmed x64 build passed offline discovery and simulation, but the linker reported IL2104 for both Microsoft.Windows.SDK.NET and WinRT.Runtime. The simulator bypasses these native calls. Keep trimming disabled until the warnings are resolved and the published executable passes Windows hardware checks. Native AOT has not been validated.

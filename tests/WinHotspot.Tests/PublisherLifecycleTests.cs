@@ -85,10 +85,14 @@ public class PublisherLifecycleTests
         Assert.Null(pending.HostAddress);
         Assert.Equal(port.Id, pending.ApInterface!.Id);
         Assert.Equal("pending", pending.ApInterface.State);
-        ports = [port with { Addresses = ["192.0.2.1"] }];
+        ports = [port with { Addresses = ["192.0.2.1"], Channel = 36, FrequencyMHz = 5180 }];
         var ready = clients.Status();
         Assert.Equal("192.0.2.1", ready.HostAddress);
-        Assert.Equal(new ManagedApInterface("ready", port.Id, 7, 11, "fe80::1%11"), ready.ApInterface);
+        Assert.Equal(new ManagedApInterface("ready", port.Id, 7, 11, "fe80::1%11", 36, "5GHz"), ready.ApInterface);
+        ports = [ports[0] with { Channel = 149, FrequencyMHz = null }];
+        var moved = clients.Status();
+        Assert.Equal(149, moved.ApInterface!.Channel);
+        Assert.Null(moved.ApInterface.Band);
         ports = null;
         Assert.Equal(new ManagedApInterface("unknown"), clients.Status().ApInterface);
         ports = [];

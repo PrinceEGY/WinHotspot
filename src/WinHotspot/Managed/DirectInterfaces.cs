@@ -9,7 +9,8 @@ internal enum WlanRole
 }
 
 internal sealed record DirectPort(Guid Id, WlanRole? Role, bool? Connected, string[] Addresses,
-    int? Ipv4Index = null, int? Ipv6Index = null, string? LinkLocal = null)
+    int? Ipv4Index = null, int? Ipv6Index = null, string? LinkLocal = null,
+    int? Channel = null, int? FrequencyMHz = null)
 {
     internal bool Owner => Role == WlanRole.GroupOwner && Connected == true;
     internal bool Uncertain => Role == null ||
@@ -22,6 +23,15 @@ internal sealed record DirectPort(Guid Id, WlanRole? Role, bool? Connected, stri
             p.Role is WlanRole.GroupOwner or WlanRole.DirectClient)) return true;
         return ports.Any(p => p.Uncertain) ? null : false;
     }
+
+    // A channel number alone can occur in more than one band.
+    internal string? Band => FrequencyMHz switch
+    {
+        >= 2400 and <= 2500 => "2.4GHz",
+        >= 5150 and < 5925 => "5GHz",
+        >= 5925 and <= 7125 => "6GHz",
+        _ => null
+    };
 }
 
 // One per publisher. Relate successive samples by GUID, never by a retained address.
@@ -60,6 +70,7 @@ internal sealed class DirectInterfaces(Func<DirectPort[]?> read, DirectPort[]? b
         owner = port.Id;
         string? host = endpoint ?? (port.Addresses is [var ip] ? ip : null);
         var state = host != null ? "ready" : port.Addresses.Length == 0 ? "pending" : "unknown";
-        return (host, new(state, port.Id, port.Ipv4Index, port.Ipv6Index, port.LinkLocal));
+        return (host, new(state, port.Id, port.Ipv4Index, port.Ipv6Index, port.LinkLocal,
+            port.Channel, port.Band));
     }
 }

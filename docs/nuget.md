@@ -41,7 +41,7 @@ Expect a line ending in `Validation passed.` In your own Windows project, add a 
 
 After startup, call `owner.Clients.Status()` off the UI thread. `ApInterface?.State` can be `pending`, `ready`, `unknown` or `lost` while the publisher is running. When ready, use the current `HostAddress` and `ApInterface.Id`, `Ipv4Index`, `Ipv6Index` or scoped `LinkLocalAddress` as available. Refresh after network changes. A ready interface does not guarantee that a particular client sees the network or receives DNS settings.
 
-A `publisher_failed` exception with `Reason == "radio_unavailable"` indicates that Windows explicitly reported the radio unavailable.
+`Channel` and `Band` are optional observations. `ManagedHotspot.Discover().BandSelectionSupported` is false. The driver chooses the channel. A `publisher_failed` exception with `Reason == "radio_unavailable"` indicates that Windows explicitly reported the radio unavailable.
 
 ## Offline Wi-Fi Direct
 

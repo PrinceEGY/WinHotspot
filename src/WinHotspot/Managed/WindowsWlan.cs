@@ -9,7 +9,7 @@ namespace WinHotspot;
 internal static class WindowsWlan
 {
     // WLAN_INTF_OPCODE, wlanapi.h
-    private enum Opcode { State = 6, OperationMode = 12 }
+    private enum Opcode { State = 6, Channel = 8, OperationMode = 12, RealtimeQuality = 19 }
 
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("wlanapi.dll")]
@@ -31,7 +31,10 @@ internal static class WindowsWlan
             data == IntPtr.Zero) return null;
         try
         {
-            return size == 4 ? Marshal.ReadInt32(data) : null;
+            if (opcode != Opcode.RealtimeQuality) return size == 4 ? Marshal.ReadInt32(data) : null;
+            // WLAN_REALTIME_CONNECTION_QUALITY has six DWORDs followed by linksInfo.
+            // Use only a single link, with frequency in MHz after its padded UCHAR link ID.
+            return size >= 32 && Marshal.ReadInt32(data, 20) == 1 ? Marshal.ReadInt32(data, 28) : null;
         }
         finally { WlanFreeMemory(data); }
     }
@@ -92,6 +95,8 @@ internal static class WindowsWlan
         var v4 = adapter.Supports(NetworkInterfaceComponent.IPv4) ? ReadIndex(() => properties.GetIPv4Properties()?.Index) : null;
         var v6 = adapter.Supports(NetworkInterfaceComponent.IPv6) ? ReadIndex(() => properties.GetIPv6Properties()?.Index) : null;
         var local = preferred.Where(a => a.IsIPv6LinkLocal && a.ScopeId > 0 && a.ScopeId == v6).ToArray();
-        return new(id, role, connected, addresses, v4, v6, local is [var link] ? link.ToString() : null);
+        var channel = Query(handle, id, Opcode.Channel);
+        return new(id, role, connected, addresses, v4, v6, local is [var link] ? link.ToString() : null,
+            channel is > 0 and <= 255 ? channel : null, Query(handle, id, Opcode.RealtimeQuality));
     }
 }

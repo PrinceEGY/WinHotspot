@@ -113,9 +113,11 @@ assert contract["capabilities"]["blocking"] == "reactive"
 assert not contract["capabilities"]["internetSharing"]
 assert contract["capabilities"]["physicalCapacity"] == "unknown"
 assert contract["schemas"]["responses"]["capabilities"]["reportedMaxMobileApClients"] == "integer|null"
+assert contract["capabilities"]["bandSelectionSupported"] is False
 responses = contract["schemas"]["responses"]
+assert responses["capabilities"]["bandSelectionSupported"] == "boolean"
 assert responses["snapshot"]["apInterface"] == "apInterface|null"
-assert set(responses["apInterface"]) == {"state", "id", "ipv4Index", "ipv6Index", "linkLocalAddress"}
+assert set(responses["apInterface"]) == {"state", "id", "ipv4Index", "ipv6Index", "linkLocalAddress", "channel", "band"}
 assert contract["session"]["maxRequestBytes"] == MAX_REQUEST_BYTES
 assert set(contract["session"]["fields"]) == {
     "start", "status", "lookup", "wait", "disconnect", "block", "unblock", "schedule", "reschedule",

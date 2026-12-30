@@ -120,7 +120,7 @@ See the [v1 protocol](docs/protocol.md) for fields, error codes and migration. `
 
 ## Check the local interface
 
-Read `owner.Clients.Status().ApInterface` or the CLI snapshot's `apInterface` for local readiness, interface GUID, IPv4 and IPv6 indexes and scoped link-local address. These observations can be unavailable. A ready interface can still be invisible to a phone. See [interface states and troubleshooting](docs/protocol.md#ap-interface).
+Read `owner.Clients.Status().ApInterface` or the CLI snapshot's `apInterface` for local readiness, interface GUID, IPv4 and IPv6 indexes, scoped link-local address, channel and band. These observations can be unavailable. The driver selects the channel. A ready interface can still be invisible to a phone. See [interface states and troubleshooting](docs/protocol.md#ap-interface).
 
 ## Windows requirements and testing
 

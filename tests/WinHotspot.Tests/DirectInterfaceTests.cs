@@ -3,7 +3,7 @@ namespace WinHotspot.Tests;
 public class DirectInterfaceTests
 {
     private static readonly DirectPort Owner = new(Guid.NewGuid(), WlanRole.GroupOwner, true,
-        ["192.0.2.1"], 7, 11, "fe80::1%11");
+        ["192.0.2.1"], 7, 11, "fe80::1%11", 1, 2412);
     private static readonly DirectPort Station = new(Guid.NewGuid(), WlanRole.ExtStation, true, ["198.51.100.1"]);
 
     [Fact]
@@ -107,14 +107,27 @@ public class DirectInterfaceTests
         var interfaces = new DirectInterfaces(() => [current], []);
         interfaces.Resolve(interfaces.Read(), []);
         var late = interfaces.Read();
-        current = Owner with { Id = Guid.NewGuid(), Addresses = ["203.0.113.1"], Ipv4Index = 27 };
+        current = Owner with { Id = Guid.NewGuid(), Addresses = ["203.0.113.1"], Ipv4Index = 27, Channel = 149 };
         var lost = interfaces.Resolve(interfaces.Read(), []);
         Assert.Equal(new ManagedApInterface("lost"), lost.Interface);
         Assert.Null(lost.Host);
         var replacement = interfaces.Resolve(interfaces.Read(), current.Addresses);
         Assert.Equal(current.Id, replacement.Interface.Id);
         Assert.Equal(27, replacement.Interface.Ipv4Index);
+        Assert.Equal(149, replacement.Interface.Channel);
         Assert.Null(interfaces.Resolve(late, Owner.Addresses).Host);
         Assert.Equal("203.0.113.1", interfaces.Resolve(interfaces.Read(), []).Host);
+    }
+
+    [Theory]
+    [InlineData(2412, "2.4GHz")]
+    [InlineData(5955, "6GHz")]
+    [InlineData(null, null)]
+    [InlineData(999, null)]
+    public void SameChannelDoesNotImplySameBand(int? frequency, string? expected)
+    {
+        var port = Owner with { FrequencyMHz = frequency };
+        Assert.Equal(1, port.Channel);
+        Assert.Equal(expected, port.Band);
     }
 }

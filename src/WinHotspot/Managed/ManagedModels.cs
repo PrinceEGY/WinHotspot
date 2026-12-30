@@ -9,6 +9,9 @@ namespace WinHotspot;
 public sealed record ManagedCapabilities(string WindowsVersion, bool ManagedPublisherApi,
     bool? TetheringActive, bool? DirectInterfaceActive)
 {
+    /// <summary>The Wi-Fi Direct publisher cannot request a per-session band.</summary>
+    public bool BandSelectionSupported => false;
+
     /// <summary>Windows' reported P2P Mobile AP client maximum for a single interface, or null if
     /// unavailable or ambiguous. This hint neither verifies Wi-Fi Direct capacity nor limits admission.</summary>
     public int? ReportedMaxMobileApClients { get; init; }
@@ -70,5 +73,7 @@ public sealed record HotspotTermination(string Reason, bool TimedOut, int Connec
 /// <param name="Ipv4Index">Current IPv4 interface index, if supported.</param>
 /// <param name="Ipv6Index">Current IPv6 interface index for scoped addresses, if supported.</param>
 /// <param name="LinkLocalAddress">Unique preferred IPv6 link-local address including its numeric scope.</param>
+/// <param name="Channel">Operating channel reported for this port, if available.</param>
+/// <param name="Band">2.4GHz, 5GHz or 6GHz when a single link reports a recognized frequency.</param>
 public sealed record ManagedApInterface(string State, Guid? Id = null, int? Ipv4Index = null,
-    int? Ipv6Index = null, string? LinkLocalAddress = null);
+    int? Ipv6Index = null, string? LinkLocalAddress = null, int? Channel = null, string? Band = null);

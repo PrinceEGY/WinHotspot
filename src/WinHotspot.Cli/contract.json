@@ -33,6 +33,7 @@
     "managed": "Offline Wi-Fi Direct legacy AP",
     "minimumWindowsBuild": 19041,
     "internetSharing": false,
+    "bandSelectionSupported": false,
     "blocking": "reactive",
     "physicalCapacity": "unknown",
     "clientLimit": "software",
@@ -94,6 +95,7 @@
         "managedPublisherApi": "boolean",
         "tetheringActive": "boolean|null",
         "directInterfaceActive": "boolean|null",
+        "bandSelectionSupported": "boolean",
         "reportedMaxMobileApClients": "integer|null"
       },
       "snapshot": {
@@ -112,7 +114,9 @@
         "id": "uuid|null",
         "ipv4Index": "integer|null",
         "ipv6Index": "integer|null",
-        "linkLocalAddress": "scoped-ipv6|null"
+        "linkLocalAddress": "scoped-ipv6|null",
+        "channel": "integer|null",
+        "band": "2.4GHz|5GHz|6GHz|null"
       },
       "device": {
         "deviceId": "uuid",

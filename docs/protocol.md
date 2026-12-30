@@ -80,7 +80,7 @@ Most successful session replies contain a snapshot with `state`, `revision`, `li
 
 Send `{"v":1,"op":"wait","afterRevision":0,"timeoutMs":5000}` with the last snapshot's revision in place of zero. Use a nonnegative 64-bit integer and a timeout of 1–30000 ms. A different revision returns immediately. A normal timeout returns `changed: false` and the current revision. Keep the transport deadline longer. The serialized pipe cannot handle another command, including `stop`, until this reply arrives. Choose a short wait when mutations need low latency. Simulation waits in real time and only `advance` moves the simulated clock.
 
-When `changed` is true, read `status` and compare its active session IDs with the previous set. Apply join policies only to new IDs. This avoids reapplying a cancelled policy to the same session. Several changes can coalesce and short-lived sessions can disappear between reads. Managed changes include joins, departures, limit changes, scheduled releases, retry closes and cooldown expiry. Refresh `status` separately for DHCP and interface changes or countdown display.
+When `changed` is true, read `status` and compare its active session IDs with the previous set. Apply join policies only to new IDs. This avoids reapplying a cancelled policy to the same session. Several changes can coalesce and short-lived sessions can disappear between reads. Managed changes include joins, departures, limit changes, scheduled releases, retry closes and cooldown expiry. Refresh `status` separately for DHCP, interface and channel changes or countdown display.
 
 A device record contains `deviceId`, `sessionId`, `address`, `policyId`, `graceSeconds`, `blockSeconds` and `retryCloses`. Offline records with pending timers have null session and addresses. Retry counts measure close attempts and can reset after idle eviction. Stop returns the closed state and final error counts. Check actual connectivity separately.
 
@@ -96,6 +96,8 @@ A live snapshot can include `apInterface` independently of the publisher's `stat
 | `unknown` | The query failed or available evidence is ambiguous. Recheck before acting. |
 
 `id` is the interface GUID. `ipv4Index` and `ipv6Index` are family-specific. `linkLocalAddress` includes the IPv6 scope when available. These fields can be null. A current local client endpoint takes precedence over a pre-client `hostAddress` hint. Only a unique group owner can supply a hint. A different GUID after loss needs corroboration from a current endpoint. Never cache an index across resets.
+
+`channel` comes from the current group owner. `band` requires a recognized single-link frequency because channel numbers overlap. Either may be null. Discovery and `capabilities` report `bandSelectionSupported: false`. The [Wi-Fi Direct publisher leaves channel selection to the driver](https://learn.microsoft.com/en-us/answers/questions/1069655/winrt-wifidirect-band-selection). There is no band option on `start`. WinHotspot never changes adapter preferences.
 
 ### Simulation
 
@@ -123,6 +125,7 @@ Pipe these lines to `session --simulate`. Only that mode accepts join (device st
 | `scheduled`, `stale_policy` or `unknown_device` | Refresh status for display. Cancel only a known matching policy. Never drop a failed policy condition to force success. |
 | `publisher_failed`, `timeout`, `operation_failed` or `cancelled` | Check the owner outcome, process exit and cleanup. Do not replay a mutation. After `stop_failed`, native cleanup can still be running. |
 | `publisher_failed` with `error.reason` equal to `radio_unavailable` | Windows explicitly reported [RadioNotAvailable](https://learn.microsoft.com/en-us/uwp/api/windows.devices.wifidirect.wifidirecterror). Check the radio and host policy. Other failures do not establish that Wi-Fi is off. |
+| Running but invisible to a phone | Check `apInterface.state` and `channel`. A client may be unable to use the chosen channel. A ready local port does not confirm visibility. |
 | Numeric IPv4 works but DNS or sign-in fails | The standalone Windows SharedAccess allocator can omit DHCP Option 6 (DNS servers). Inspect the client's lease. A gateway and `hostAddress` cannot confirm DNS provisioning. The group owner can also be absent from ICS enumeration, even when elevated. DNS advertisements, probe responses and redirects belong to the host application. |
 | Phone appears connected during a block | Retry closure is reactive. Check traffic independently and enforce authorization in your application. |
 | Numeric capacity is missing | A null or absent diagnostic leaves automatic admission available. See Discovery above. |
