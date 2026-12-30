@@ -587,6 +587,7 @@ public sealed class PeerController
         return new(p.Id, p.Session, address, Remaining(p.ReleaseAt),
             Remaining(p.BlockUntil), p.Retries)
         {
+            MacAddress = p.Link?.MacAddress,
             PolicyId = p.ReleaseAt != null || p.BlockUntil > now ? p.PolicyId : null
         };
     }

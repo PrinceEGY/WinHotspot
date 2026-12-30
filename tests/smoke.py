@@ -118,6 +118,7 @@ responses = contract["schemas"]["responses"]
 assert responses["capabilities"]["bandSelectionSupported"] == "boolean"
 assert responses["snapshot"]["apInterface"] == "apInterface|null"
 assert set(responses["apInterface"]) == {"state", "id", "ipv4Index", "ipv6Index", "linkLocalAddress", "channel", "band"}
+assert responses["device"]["macAddress"] == "mac|null"
 assert contract["session"]["maxRequestBytes"] == MAX_REQUEST_BYTES
 assert set(contract["session"]["fields"]) == {
     "start", "status", "lookup", "wait", "disconnect", "block", "unblock", "schedule", "reschedule",
@@ -164,6 +165,7 @@ with SimSession() as demo:
     demo.call("status", "invalid_argument", **{secret: secret})
     started, joined, found, stopped = [demo.send(json.dumps(step)) for step in example]
     assert started["apInterface"] is None and joined["apInterface"] is None
+    assert joined["devices"][0]["macAddress"] is None
     assert set(found) == set(contract["schemas"]["responses"]["lookup"])
     assert found == joined["devices"][0]
     assert started["state"] == "running" and stopped["state"] == "closed"

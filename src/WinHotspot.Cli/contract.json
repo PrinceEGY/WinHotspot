@@ -123,6 +123,7 @@
         "policyId": "uuid|null",
         "sessionId": "uuid|null",
         "address": "ipv4|null",
+        "macAddress": "mac|null",
         "graceSeconds": "integer",
         "blockSeconds": "integer",
         "retryCloses": "integer"
@@ -132,6 +133,7 @@
         "policyId": "uuid|null",
         "sessionId": "uuid",
         "address": "ipv4",
+        "macAddress": "mac|null",
         "graceSeconds": "integer",
         "blockSeconds": "integer",
         "retryCloses": "integer"

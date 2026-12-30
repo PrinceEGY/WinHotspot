@@ -78,7 +78,7 @@ Catch `HotspotException` for validation and policy failures. Inspect `Code` prog
 
 ## Safe operations
 
-`LookupClient` and `Lookup` accept canonical IPv4 and IPv4-mapped addresses. They fail if any admitted endpoint is unknown, membership changes or no unique current match exists. `LookupClient` returns the full `ManagedClient` snapshot (`DeviceId`, `SessionId`, `Address`, `PolicyId`, `GraceSeconds`, `BlockSeconds`, `RetryCloses`) under the same stable check, avoiding a separate `Status()` call. Skip the action on failure. A lookup cannot authenticate the caller. Keep session and policy IDs for rescheduling, and device and policy IDs for cancellation.
+`LookupClient` and `Lookup` accept canonical IPv4 and IPv4-mapped addresses. They fail if any admitted endpoint is unknown, membership changes or no unique current match exists. `LookupClient` returns the full `ManagedClient` snapshot (`DeviceId`, `SessionId`, `Address`, `MacAddress`, `PolicyId`, `GraceSeconds`, `BlockSeconds`, `RetryCloses`) under the same stable check, avoiding a separate `Status()` call. Skip the action on failure. A lookup cannot authenticate the caller. The optional `MacAddress` describes the current Wi-Fi Direct interface of the peer and can be randomized. Keep session and policy IDs for rescheduling, and device and policy IDs for cancellation.
 
 ```csharp
 static (Guid DeviceId, Guid SessionId, Guid PolicyId)? ScheduleRelease(ManagedHotspot owner, string remoteAddress)

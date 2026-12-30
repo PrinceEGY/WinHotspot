@@ -15,7 +15,7 @@ The earlier single-phone Intel AC 3165 prototype observed successful retry closu
 
 Before a phone joins, compare raw `status` with the Windows WLAN group-owner role, interface GUID, IP indexes and preferred addresses. Include an adapter whose station and owner have identical or localized descriptions. Check `capabilities` before, during and after hosting. Compare the channel after restarting. Leave driver settings unchanged. A reported channel with no frequency can have a null band.
 
-If a phone joins, compare `lookup` and `status` for the same session. Test DNS provisioning separately from numeric IP connectivity.
+If a phone joins, compare `lookup` and `status` for the same session. Check whether Windows supplies a matching Wi-Fi Direct interface address and whether it clears on departure. Record only presence and agreement. Test DNS provisioning separately from numeric IP connectivity.
 
 On a test machine reserved for reset testing, compare raw CLI, native group-owner state and application UI during a manual adapter reset. Check for `lost` after confirmed disappearance, `unknown` on denied queries, or a terminal publisher event. Confirm old indexes and addresses are cleared before accepting a replacement. Restore the original settings.
 

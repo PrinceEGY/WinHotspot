@@ -38,6 +38,9 @@ public sealed record ManagedCapabilities(string WindowsVersion, bool ManagedPubl
 public sealed record ManagedClient(Guid DeviceId, Guid? SessionId, string? Address,
     int GraceSeconds, int BlockSeconds, int RetryCloses)
 {
+    /// <summary>Optional Wi-Fi Direct interface address for this connection. May be randomized. Never use for authentication.</summary>
+    public string? MacAddress { get; init; }
+
     /// <summary>Use with CancelPolicy or ReschedulePolicy to avoid acting on a replacement policy. Null when no policy is active.</summary>
     public Guid? PolicyId { get; init; }
 }

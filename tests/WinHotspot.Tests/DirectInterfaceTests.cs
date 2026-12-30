@@ -130,4 +130,15 @@ public class DirectInterfaceTests
         Assert.Equal(1, port.Channel);
         Assert.Equal(expected, port.Band);
     }
+
+    [Fact]
+    public void DeviceAddressRequiresSixUnicastBytes()
+    {
+        Assert.Equal("02:10:20:30:40:AB", DirectLink.FormatAddress(new byte[] { 2, 16, 32, 48, 64, 171 }));
+        Assert.Null(DirectLink.FormatAddress(null));
+        Assert.Null(DirectLink.FormatAddress(new byte[6]));
+        Assert.Null(DirectLink.FormatAddress(new byte[] { 1, 2, 3, 4, 5, 6 }));
+        Assert.Null(DirectLink.FormatAddress(new byte[] { 2, 3, 4, 5 }));
+        Assert.Null(DirectLink.FormatAddress("WiFiDirect#02:10:20:30:40:AB"));
+    }
 }

@@ -9,6 +9,7 @@ public class PeerControllerTests
         internal Func<bool>? Probe;
         private bool connected = true;
         public bool Connected { get => Probe?.Invoke() ?? connected; set => connected = value; }
+        public string? MacAddress { get; set; }
         public string? Address { get; set; } = address;
         public Action? Reading;
         public string? Local;
@@ -296,6 +297,22 @@ public class PeerControllerTests
         b.Reading = () => { b.Reading = null; resume.Set(); old.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult(); };
         Assert.Equal("no_unique_client", Assert.Throws<HotspotException>(() => p.Lookup("192.0.2.2")).Code);
         await old;
+    }
+
+    [Fact]
+    public async Task MacAddressOnlyFollowsTheCurrentLink()
+    {
+        var p = New();
+        var first = await Join(p, "a");
+        first.MacAddress = "02:10:20:30:40:AB";
+        var client = p.LookupClient(first.Address!);
+        Assert.Equal(first.MacAddress, client.MacAddress);
+        Assert.Equal(client, Assert.Single(p.Status().Devices));
+        p.Schedule(client.SessionId!.Value, 10);
+        first.Callback!();
+        Assert.Null(Assert.Single(p.Status().Devices).MacAddress);
+        await Join(p, "a");
+        Assert.Null(p.LookupClient(first.Address!).MacAddress);
     }
 
     [Fact]
