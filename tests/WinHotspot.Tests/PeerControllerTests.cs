@@ -528,6 +528,70 @@ public class PeerControllerTests
     }
 
     [Fact]
+    public async Task ReschedulePolicyRotatesPolicyAndPreservesTimerOnError()
+    {
+        var p = New();
+        var a = await Join(p, "a", "192.0.2.2");
+        var b = await Join(p, "b", "192.0.2.3");
+        var clientA = p.LookupClient("192.0.2.2");
+        var sidA = clientA.SessionId!.Value;
+        var sidB = p.Lookup("192.0.2.3");
+
+        var p1 = p.SchedulePolicy(sidA, 10, 30);
+        Assert.Equal("scheduled", Assert.Throws<HotspotException>(() => p.Schedule(sidA, 5)).Code);
+        Assert.Equal("scheduled", Assert.Throws<HotspotException>(() => p.SchedulePolicy(sidA, 5, 10)).Code);
+
+        foreach (var bad in new[] { (0, 0), (-1, 0), (86401, 0), (5, -1), (5, 86401) })
+            Assert.Equal("invalid_argument", Assert.Throws<HotspotException>(() => p.ReschedulePolicy(sidA, p1, bad.Item1, bad.Item2)).Code);
+        Assert.Equal("stale_policy", Assert.Throws<HotspotException>(() => p.ReschedulePolicy(sidA, Guid.NewGuid(), 5)).Code);
+        Assert.Equal("stale_session", Assert.Throws<HotspotException>(() => p.ReschedulePolicy(Guid.NewGuid(), p1, 5)).Code);
+        Assert.Equal("stale_policy", Assert.Throws<HotspotException>(() => p.ReschedulePolicy(sidB, Guid.NewGuid(), 5)).Code);
+
+        var unchanged = p.LookupClient("192.0.2.2");
+        Assert.Equal(p1, unchanged.PolicyId);
+        Assert.Equal(10, unchanged.GraceSeconds);
+
+        var p2 = p.ReschedulePolicy(sidA, p1, 3, 5);
+        Assert.NotEqual(p1, p2);
+        var updated = p.LookupClient("192.0.2.2");
+        Assert.Equal(p2, updated.PolicyId);
+        Assert.Equal(3, updated.GraceSeconds);
+        Assert.Equal(0, updated.BlockSeconds);
+        Assert.Equal("stale_policy", Assert.Throws<HotspotException>(() => p.ReschedulePolicy(sidA, p1, 5)).Code);
+        Assert.Equal("stale_policy", Assert.Throws<HotspotException>(() => p.CancelPolicy(clientA.DeviceId, p1)).Code);
+        Assert.Equal("scheduled", Assert.Throws<HotspotException>(() => p.Schedule(sidA, 5)).Code);
+
+        now = 3000;
+        p.Tick();
+        Assert.Equal(1, a.Closed);
+        Assert.Equal(0, b.Closed);
+        Assert.Equal("stale_session", Assert.Throws<HotspotException>(() => p.ReschedulePolicy(sidA, p2, 10)).Code);
+        var cooling = p.Status().Devices.Single(d => d.DeviceId == clientA.DeviceId);
+        Assert.Equal(p2, cooling.PolicyId);
+        Assert.Equal(5, cooling.BlockSeconds);
+
+        now = 8000;
+        var a2 = await Join(p, "a", "192.0.2.2");
+        var sidA2 = p.Lookup("192.0.2.2");
+        var p3 = p.SchedulePolicy(sidA2, 10, 20);
+        // Reschedule across departure and rejoin requires the new session ID.
+        a2.Callback!();
+        var a3 = await Join(p, "a", "192.0.2.2");
+        var sidA3 = p.Lookup("192.0.2.2");
+        Assert.NotEqual(sidA2, sidA3);
+        Assert.Equal("stale_session", Assert.Throws<HotspotException>(() => p.ReschedulePolicy(sidA2, p3, 2)).Code);
+        Assert.Equal(p3, p.LookupClient("192.0.2.2").PolicyId);
+
+        var p4 = p.ReschedulePolicy(sidA3, p3, 2);
+        Assert.NotEqual(p3, p4);
+        now = 10000;
+        p.Tick();
+        Assert.Equal(1, a3.Closed);
+        Assert.DoesNotContain(p.Status().Devices, d => d.DeviceId == clientA.DeviceId);
+        Assert.Equal(0, (await Join(p, "a", "192.0.2.2")).Closed);
+    }
+
+    [Fact]
     public async Task LookupClientReturnsManagedClientAndPreservesLookup()
     {
         var p = New();

@@ -256,4 +256,25 @@ public class PublisherLifecycleTests
         Assert.Equal(1, first.Closes);
         Assert.Equal(1, second.Closes);
     }
+
+    [Fact]
+    public async Task AutomaticTimerRearmsWhenRescheduleShortensDeadline()
+    {
+        var b = new Backend();
+        await using var owner = await b.StartOwner();
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var link = new Link { DuringClose = () => closed.TrySetResult() };
+        await b.Requested(() => new Request(Task.FromResult<ILink>(link)));
+        var sid = owner.Clients.Lookup("192.0.2.1");
+        var first = owner.Clients.SchedulePolicy(sid, 60);
+        var second = owner.Clients.ReschedulePolicy(sid, first, 1);
+        Assert.NotEqual(first, second);
+        var rev = owner.Clients.Status().Revision;
+
+        var nextRev = await owner.Clients.WaitForChangeAsync(rev).WaitAsync(Deadline);
+        Assert.True(nextRev > rev);
+        await closed.Task.WaitAsync(Deadline);
+        Assert.Equal(0, owner.Clients.Status().ClientCount);
+        Assert.Equal(1, link.Closes);
+    }
 }

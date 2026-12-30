@@ -421,7 +421,21 @@ public sealed class PeerController
     /// <param name="blockSeconds">Reactive cooldown after release from 0 to 86400 seconds.</param>
     /// <returns>The policy ID for <see cref="CancelPolicy"/>.</returns>
     /// <exception cref="HotspotException">Invalid duration, stale session, existing schedule or closed controller.</exception>
-    public Guid SchedulePolicy(Guid sessionId, int graceSeconds, int blockSeconds = 0)
+    public Guid SchedulePolicy(Guid sessionId, int graceSeconds, int blockSeconds = 0) =>
+        SetSchedule(sessionId, null, graceSeconds, blockSeconds);
+
+    /// <summary>Atomically replace a pending scheduled release for the current session and matching policy ID.
+    /// Rotates the policy ID and leaves the existing timer untouched on any validation or staleness error.</summary>
+    /// <param name="sessionId">Active connection ID.</param>
+    /// <param name="policyId">Current pending schedule policy ID from <see cref="SchedulePolicy"/> or a prior reschedule.</param>
+    /// <param name="graceSeconds">New delay before release from 1 to 86400 seconds.</param>
+    /// <param name="blockSeconds">New reactive cooldown after release from 0 to 86400 seconds.</param>
+    /// <returns>The rotated policy ID for subsequent <see cref="ReschedulePolicy"/> or <see cref="CancelPolicy"/> calls.</returns>
+    /// <exception cref="HotspotException">Invalid duration, stale session, stale or missing pending policy, or closed controller.</exception>
+    public Guid ReschedulePolicy(Guid sessionId, Guid policyId, int graceSeconds, int blockSeconds = 0) =>
+        SetSchedule(sessionId, policyId, graceSeconds, blockSeconds);
+
+    private Guid SetSchedule(Guid sessionId, Guid? expected, int graceSeconds, int blockSeconds)
     {
         Duration(graceSeconds);
         if (blockSeconds != 0) Duration(blockSeconds);
@@ -429,10 +443,14 @@ public sealed class PeerController
         lock (gate)
         {
             var p = Session(sessionId);
-            if (p.ReleaseAt != null) throw new HotspotException("scheduled", "Cancel the current schedule first.");
-            p.ReleaseAt = clock() + graceSeconds * 1000L;
-            p.Duration = blockSeconds;
+            var now = clock();
+            if (expected == null && p.ReleaseAt != null)
+                throw new HotspotException("scheduled", "Use reschedule with the current policy ID.");
+            if (expected != null && (p.ReleaseAt is not long due || due <= now || p.PolicyId != expected))
+                throw new HotspotException("stale_policy", "Policy is no longer active.");
             p.PolicyId = Guid.NewGuid();
+            p.ReleaseAt = now + graceSeconds * 1000L;
+            p.Duration = blockSeconds;
             Changed();
             Arm();
             return p.PolicyId.Value;
@@ -446,7 +464,7 @@ public sealed class PeerController
 
     /// <summary>Cancel only the specified active policy. An expired or replaced policy raises stale_policy.</summary>
     /// <param name="deviceId">Device ID from the same publisher, even if the device has since left.</param>
-    /// <param name="policyId">Value returned by <see cref="BlockPolicy"/> or <see cref="SchedulePolicy"/>.</param>
+    /// <param name="policyId">Value returned by <see cref="BlockPolicy"/>, <see cref="SchedulePolicy"/> or <see cref="ReschedulePolicy"/>.</param>
     /// <exception cref="HotspotException">The policy is stale, the device is unknown or the controller has closed.</exception>
     public void CancelPolicy(Guid deviceId, Guid policyId) => ClearPolicy(deviceId, policyId);
 

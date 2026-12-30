@@ -156,6 +156,10 @@ for raw in sys.stdin:
             emit({"v": 1, "ok": True, "data": {"state": "running"}, "futureField": 123})
         continue
 
+    if mode == "echo_params":
+        emit({"v": 1, "ok": True, "data": {"req": req}})
+        continue
+
     if mode == "slow_serial":
         delay = float(req.get("delay", 0.02))
         time.sleep(delay)
@@ -419,6 +423,26 @@ class FakeChildClientTests(unittest.IsolatedAsyncioTestCase):
                 await client.request("start", ssid="Demo", passphrase=secret, bad=object())
             self.assertNotIn(secret, str(ctx.exception))
 
+    async def test_reschedule_request_payloads(self) -> None:
+        async with self._client("echo_params", request_timeout=0.1, close_timeout=0.2) as client:
+            r1 = await client.reschedule("sid-1", "pol-1", grace_seconds=10)
+            self.assertEqual(
+                r1["req"],
+                {"v": 1, "op": "reschedule", "sessionId": "sid-1", "policyId": "pol-1", "graceSeconds": 10},
+            )
+            r2 = await client.reschedule("sid-1", "pol-1", grace_seconds=10, block_seconds=30)
+            self.assertEqual(
+                r2["req"],
+                {
+                    "v": 1,
+                    "op": "reschedule",
+                    "sessionId": "sid-1",
+                    "policyId": "pol-1",
+                    "graceSeconds": 10,
+                    "blockSeconds": 30,
+                },
+            )
+
 
 @unittest.skipUnless(DEFAULT_EXECUTABLE.is_file(), "Published CLI required")
 class ClientConstructionTests(unittest.TestCase):
@@ -440,6 +464,24 @@ class ClientConstructionTests(unittest.TestCase):
     f"Published CLI not found at {DEFAULT_EXECUTABLE}",
 )
 class SimulatedCliIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_rejected_reschedule_keeps_disconnect_and_cooldown(self) -> None:
+        async with WinHotspotClient(DEFAULT_EXECUTABLE, simulate=True) as client:
+            await client.start("Demo", "fixture-only")
+            await client.join("A", "192.0.2.2")
+            session = (await client.lookup("192.0.2.2"))["sessionId"]
+            scheduled = await client.schedule(session, grace_seconds=10, block_seconds=300)
+            policy = scheduled["devices"][0]["policyId"]
+            with self.assertRaises(HotspotRequestError) as rejected:
+                await client.reschedule(session, policy, grace_seconds=0)
+            self.assertEqual(rejected.exception.code, "invalid_argument")
+            after = await client.advance(11)
+            self.assertEqual(after["clientCount"], 0)
+            self.assertEqual(after["devices"][0]["policyId"], policy)
+            self.assertEqual(after["devices"][0]["blockSeconds"], 299)
+            retry = await client.join("A", "192.0.2.3")
+            self.assertEqual(retry["clientCount"], 0)
+            self.assertEqual(retry["devices"][0]["retryCloses"], 1)
+
     async def test_full_simulated_session_and_recoverable_errors(self) -> None:
         secret = "never-leak-this-fixture-secret"
         async with WinHotspotClient(DEFAULT_EXECUTABLE, simulate=True) as client:
@@ -464,7 +506,15 @@ class SimulatedCliIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(session, joined["devices"][0])
             sid = session["sessionId"]
 
-            await client.schedule(sid, grace_seconds=5, block_seconds=30)
+            scheduled = await client.schedule(sid, grace_seconds=10, block_seconds=60)
+            pol1 = scheduled["devices"][0]["policyId"]
+            rescheduled = await client.reschedule(sid, pol1, grace_seconds=5, block_seconds=30)
+            pol2 = rescheduled["devices"][0]["policyId"]
+            self.assertNotEqual(pol1, pol2)
+            with self.assertRaises(HotspotRequestError) as stale_pol:
+                await client.reschedule(sid, pol1, grace_seconds=2)
+            self.assertEqual(stale_pol.exception.code, "stale_policy")
+
             await client.advance(5)
             await client.join("A", address)
 

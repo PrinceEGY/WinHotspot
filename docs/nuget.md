@@ -60,16 +60,16 @@ static async Task<string> HostAsync(string secret, CancellationToken stop)
 }
 ```
 
-Capture `owner.Clients.LookupClient(remoteAddress)` (or `Lookup(remoteAddress)` when only the session ID is needed) while the connection is current. Use its `SessionId` with `Disconnect`, `Block` or `Schedule`. An IP can be reassigned. A block closes handles reactively and cannot prevent association, guarantee capacity or replace application authentication. The software limit only controls admission of new handles. Turn off Windows Mobile Hotspot before starting a publisher.
+Capture `owner.Clients.LookupClient(remoteAddress)` (or `Lookup(remoteAddress)` when only the session ID is needed) while the connection is current. Use its `SessionId` with `Disconnect`, `Block`, `Schedule` or `ReschedulePolicy`. An IP can be reassigned. A block closes handles reactively and cannot prevent association, guarantee capacity or replace application authentication. The software limit only controls admission of new handles. Turn off Windows Mobile Hotspot before starting a publisher.
 
 Catch `HotspotException` for validation and policy failures. Inspect `Code` programmatically. Handle cancellation, timeouts and Windows exceptions separately. To stop by choice, cancel the owner's token or await `owner.DisposeAsync()` before awaiting `Termination`. Waiting for termination alone keeps a healthy owner running.
 
 ## Safe operations
 
-`LookupClient` and `Lookup` accept canonical IPv4 and IPv4-mapped addresses. They fail if any admitted endpoint is unknown, membership changes or no unique current match exists. `LookupClient` returns the full `ManagedClient` snapshot (`DeviceId`, `SessionId`, `Address`, `PolicyId`, `GraceSeconds`, `BlockSeconds`, `RetryCloses`) under the same stable check, avoiding a separate `Status()` call. Skip the action on failure. A lookup cannot authenticate the caller. Keep device and policy IDs for cancellation.
+`LookupClient` and `Lookup` accept canonical IPv4 and IPv4-mapped addresses. They fail if any admitted endpoint is unknown, membership changes or no unique current match exists. `LookupClient` returns the full `ManagedClient` snapshot (`DeviceId`, `SessionId`, `Address`, `PolicyId`, `GraceSeconds`, `BlockSeconds`, `RetryCloses`) under the same stable check, avoiding a separate `Status()` call. Skip the action on failure. A lookup cannot authenticate the caller. Keep session and policy IDs for rescheduling, and device and policy IDs for cancellation.
 
 ```csharp
-static (Guid DeviceId, Guid PolicyId)? ScheduleRelease(ManagedHotspot owner, string remoteAddress)
+static (Guid DeviceId, Guid SessionId, Guid PolicyId)? ScheduleRelease(ManagedHotspot owner, string remoteAddress)
 {
     var clients = owner.Clients;
     try
@@ -77,7 +77,7 @@ static (Guid DeviceId, Guid PolicyId)? ScheduleRelease(ManagedHotspot owner, str
         var client = clients.LookupClient(remoteAddress);
         var session = client.SessionId!.Value;
         var policy = clients.SchedulePolicy(session, graceSeconds: 5, blockSeconds: 30);
-        return (client.DeviceId, policy);
+        return (client.DeviceId, session, policy);
     }
     catch (HotspotException e) when (e.Code is "no_unique_client" or "stale_session")
     {
@@ -86,7 +86,7 @@ static (Guid DeviceId, Guid PolicyId)? ScheduleRelease(ManagedHotspot owner, str
 }
 ```
 
-If the method returns a pair, save it with the same publisher. Later, use `owner.Clients.CancelPolicy(pair.DeviceId, pair.PolicyId)` to reverse just that decision. An expired or replaced policy raises `stale_policy`. An evicted idle record returns `unknown_device`. The older `Unblock(deviceId)` intentionally clears any active policy.
+Keep the returned tuple with this publisher. Use `owner.Clients.ReschedulePolicy(sessionId, policyId, graceSeconds, blockSeconds)` to replace a pending schedule atomically. Supply the full desired cooldown and save the new policy ID. Invalid or stale replacements leave the existing timer alone. Duplicate schedules still return `scheduled`. To clear just that policy, use `owner.Clients.CancelPolicy(deviceId, policyId)`. An expired or replaced policy raises `stale_policy`. An evicted idle record returns `unknown_device`.
 
 Controller methods synchronize state internally. Endpoint reads and closes can synchronously call Windows. Avoid using them on a latency-sensitive UI thread. The change waiter coalesces notifications and wakes on stop. Countdown changes, DHCP updates and passive block expiry require a fresh snapshot.
 

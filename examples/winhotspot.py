@@ -309,6 +309,25 @@ class WinHotspotClient:
             params["blockSeconds"] = block_seconds
         return await self.request("schedule", timeout=timeout, **params)
 
+    async def reschedule(
+        self,
+        session_id: str,
+        policy_id: str,
+        grace_seconds: int,
+        block_seconds: Optional[int] = None,
+        *,
+        timeout: Optional[float] = None,
+    ) -> dict[str, Any]:
+        """Atomically replace a pending schedule for this session and policy ID."""
+        params: dict[str, Any] = {
+            "sessionId": session_id,
+            "policyId": policy_id,
+            "graceSeconds": grace_seconds,
+        }
+        if block_seconds is not None:
+            params["blockSeconds"] = block_seconds
+        return await self.request("reschedule", timeout=timeout, **params)
+
     async def cancel(
         self, device_id: str, policy_id: Optional[str] = None, *, timeout: Optional[float] = None
     ) -> dict[str, Any]:

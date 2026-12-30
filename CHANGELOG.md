@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Read current policy details with `LookupClient` or `lookup`.
+- Replace pending releases atomically with `ReschedulePolicy` or `reschedule`. Read current policy details with `LookupClient` or `lookup`.
 
 ## 0.1.0
 

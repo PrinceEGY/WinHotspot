@@ -115,8 +115,8 @@ assert contract["capabilities"]["physicalCapacity"] == "unknown"
 assert contract["schemas"]["responses"]["capabilities"]["reportedMaxMobileApClients"] == "integer|null"
 assert contract["session"]["maxRequestBytes"] == MAX_REQUEST_BYTES
 assert set(contract["session"]["fields"]) == {
-    "start", "status", "lookup", "disconnect", "block", "unblock", "schedule", "cancel",
-    "policy", "stop", "join", "leave", "advance"
+    "start", "status", "lookup", "disconnect", "block", "unblock", "schedule", "reschedule",
+    "cancel", "policy", "stop", "join", "leave", "advance"
 }
 expected_errors = {
     "invalid_argument": 2, "invalid_json": 2, "invalid_version": 2,
@@ -138,8 +138,10 @@ assert contract["constraints"]["address"]["rejectOctal"] is True
 assert contract["constraints"]["passphrase"]["secret"] is True
 assert "simulation only" in run("help", "join").lower()
 assert "blockSeconds" in run("help", "schedule")
+assert "policyId" in run("help", "reschedule")
 assert "session stdin" in json.loads(run("status", "--json", code=2))["error"]["message"]
 assert json.loads(run("help", "schedule", "--json"))["data"] == contract["schemas"]["operations"]["schedule"]
+assert json.loads(run("help", "reschedule", "--json"))["data"] == contract["schemas"]["operations"]["reschedule"]
 assert json.loads(run("help", secret, "--json", code=2))["error"]["code"] == "invalid_argument"
 for op, schema in contract["schemas"]["operations"].items():
     assert schema["summary"] and op in contract["session"]["fields"]
@@ -265,11 +267,22 @@ for limit in (1, 2, None):
             sim.call("leave", "invalid_argument", 2, device="b")
         old = sim.call("schedule", sessionId=sid, graceSeconds=1)["devices"][0]["policyId"]
         sim.call("schedule", "scheduled", 4, sessionId=sid, graceSeconds=1)
-        sim.call("cancel", deviceId=a["deviceId"], policyId=old)
+        # Invalid or stale reschedule must leave the active schedule untouched.
+        sim.call("reschedule", "invalid_argument", 2, sessionId=sid, policyId=old, graceSeconds=0)
+        sim.call("reschedule", "stale_policy", 4, sessionId=sid, policyId=a["deviceId"], graceSeconds=5)
+        sim.call("reschedule", "stale_session", 4, sessionId=a["deviceId"], policyId=old, graceSeconds=5)
+        assert sim.call("lookup", address=address)["policyId"] == old
+        rescheduled = sim.call("reschedule", sessionId=sid, policyId=old, graceSeconds=3, blockSeconds=4)
+        rotated = rescheduled["devices"][0]["policyId"]
+        assert rotated and rotated != old
+        assert rescheduled["devices"][0]["graceSeconds"] == 3
+        sim.call("reschedule", "stale_policy", 4, sessionId=sid, policyId=old, graceSeconds=2)
+        sim.call("schedule", "scheduled", 4, sessionId=sid, graceSeconds=1)
+        sim.call("cancel", deviceId=a["deviceId"], policyId=rotated)
         scheduled = sim.call("schedule", sessionId=sid, graceSeconds=2, blockSeconds=5)
         current = scheduled["devices"][0]["policyId"]
-        assert current and current != old
-        sim.call("cancel", "stale_policy", 4, deviceId=a["deviceId"], policyId=old)
+        assert current and current != old and current != rotated
+        sim.call("cancel", "stale_policy", 4, deviceId=a["deviceId"], policyId=rotated)
         sim.call("leave", device="a")
         # Departed fake must be cleaned up so a second leave fails
         sim.call("leave", "invalid_argument", 2, device="a")

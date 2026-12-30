@@ -98,7 +98,7 @@ static async Task HandleUploadAsync(ManagedHotspot owner, string remoteAddress, 
 }
 ```
 
-For delayed cancellation use `SchedulePolicy` or `BlockPolicy` to capture the exact policy ID, then call `CancelPolicy(deviceId, policyId)`. To monitor changes, use `WaitForChangeAsync(snapshot.Revision)` and read a fresh snapshot. See the [.NET guide](docs/nuget.md).
+Use `LookupClient` for the current session and timer details in one call. Save the ID returned by `SchedulePolicy` to change a pending release with `ReschedulePolicy(sessionId, policyId, ...)`. Save the new ID after a successful change. To cancel a schedule or cooldown, use `CancelPolicy(deviceId, policyId)`.
 
 ### Python, PowerShell, Node.js and other subprocess hosts
 

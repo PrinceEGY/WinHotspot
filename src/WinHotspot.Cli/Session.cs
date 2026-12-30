@@ -160,6 +160,8 @@ internal sealed class Session(bool simulated, Stream? input = null)
             case "block": peers.Block(Id("sessionId"), Number("seconds")); break;
             case "schedule": peers.Schedule(Id("sessionId"), Number("graceSeconds"),
                 q.TryGetProperty("blockSeconds", out _) ? Number("blockSeconds") : 0); break;
+            case "reschedule": peers.ReschedulePolicy(Id("sessionId"), Id("policyId"), Number("graceSeconds"),
+                q.TryGetProperty("blockSeconds", out _) ? Number("blockSeconds") : 0); break;
             case "cancel" or "unblock":
                 if (q.TryGetProperty("policyId", out _)) peers.CancelPolicy(Id("deviceId"), Id("policyId"));
                 else peers.Unblock(Id("deviceId"));

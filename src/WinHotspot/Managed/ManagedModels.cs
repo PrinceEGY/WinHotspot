@@ -35,7 +35,7 @@ public sealed record ManagedCapabilities(string WindowsVersion, bool ManagedPubl
 public sealed record ManagedClient(Guid DeviceId, Guid? SessionId, string? Address,
     int GraceSeconds, int BlockSeconds, int RetryCloses)
 {
-    /// <summary>Use with CancelPolicy to avoid clearing a replacement policy. Null when no policy is active.</summary>
+    /// <summary>Use with CancelPolicy or ReschedulePolicy to avoid acting on a replacement policy. Null when no policy is active.</summary>
     public Guid? PolicyId { get; init; }
 }
 /// <summary>ClientCount counts admitted handles. Devices also includes offline devices with pending policies.
