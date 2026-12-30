@@ -1,6 +1,6 @@
 # Releasing WinHotspot
 
-Use a reviewed commit on `main`. The library, CLI and Python distribution ship together under one version. The CLI protocol has its own version. The examples below use `0.1.0`.
+Use a reviewed commit on `main`. The library, CLI and Python distribution ship together under one version. The CLI protocol has its own version. The examples below use `0.2.0`.
 
 ## Rehearse locally
 
@@ -12,7 +12,7 @@ $python = (Resolve-Path .venv/Scripts/python.exe).Path
 & $python -m pip install build twine
 ./verify.ps1 -Python $python
 ./pack-release.ps1 -Python $python
-& $python -m twine check --strict 'artifacts/release/0.1.0/*.whl' 'artifacts/release/0.1.0/*.tar.gz'
+& $python -m twine check --strict 'artifacts/release/0.2.0/*.whl' 'artifacts/release/0.2.0/*.tar.gz'
 ```
 
 Stop on any failure. The scripts use simulated sessions and make no changes to the radio. Staging verifies the NuGet packages, extracts and runs both x64 CLIs, inspects the ARM64 executable header and runs an isolated wheel installation against the self-contained x64 CLI. ARM64 still needs runtime validation. Rerun both scripts after changing commits.
@@ -20,8 +20,8 @@ Stop on any failure. The scripts use simulated sessions and make no changes to t
 ## Review and publish a GitHub Release
 
 1. Align [the product version](../Directory.Build.props), [consumer reference](../examples/Consumer/Consumer.csproj), [Python version](../pyproject.toml), package quickstarts and [changelog](../CHANGELOG.md). Review the [compatibility evidence](compatibility.md) for this version and label experimental builds. Check package name ownership before promising registry availability.
-2. Merge after the Windows checks pass. Verify the resulting commit on `main`. Create the annotated tag `v0.1.0` on that exact commit and push only that tag. Tagging starts [Windows verification](../.github/workflows/windows.yml). It does not publish a release.
-3. Download the **tag run** artifact named `WinHotspot-0.1.0-<commit>` and extract it into an empty directory. Confirm the tag and commit match the approved build. Run the following in the extracted directory. Save the final manifest digest for the publishing workflow.
+2. Merge after the Windows checks pass. Verify the resulting commit on `main`. Create the annotated tag `v0.2.0` on that exact commit and push only that tag. Tagging starts [Windows verification](../.github/workflows/windows.yml). It does not publish a release.
+3. Download the **tag run** artifact named `WinHotspot-0.2.0-<commit>` and extract it into an empty directory. Confirm the tag and commit match the approved build. Run the following in the extracted directory. Save the final manifest digest for the publishing workflow.
 
 ```powershell
 $entries = Get-Content -LiteralPath SHA256SUMS.txt

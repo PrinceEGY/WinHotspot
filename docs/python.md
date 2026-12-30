@@ -2,7 +2,7 @@
 
 The Python 3.9+ client runs a separate Windows CLI process. It uses only the standard library at runtime. Get the CLI and Python wheel from [GitHub Releases](https://github.com/PrinceEGY/WinHotspot/releases) when available. Extract the matching Windows ZIP and pass the executable path to the client. The wheel contains only the wrapper, license and package metadata.
 
-From a directory containing the wheel and extracted CLI, install with `python -m pip install ./winhotspot-0.1.0-py3-none-any.whl` and set `$cli = (Resolve-Path ./WinHotspot.Cli.exe).Path` in PowerShell. Continue with the asyncio example below using that same Python interpreter.
+From a directory containing the wheel and extracted CLI, install with `python -m pip install ./winhotspot-0.2.0-py3-none-any.whl` and set `$cli = (Resolve-Path ./WinHotspot.Cli.exe).Path` in PowerShell. Continue with the asyncio example below using that same Python interpreter.
 
 ## First run without Wi-Fi
 
