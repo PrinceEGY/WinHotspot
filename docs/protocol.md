@@ -57,6 +57,7 @@ Every request requires numeric `v` equal to 1 and a case-sensitive `op`. Unknown
 | start | ssid, passphrase, optional limit | Start autonomous legacy AP |
 | status | | Snapshot |
 | lookup | address | Current client record with a non-null `sessionId` and canonical IPv4 address. Requires stable membership and two consistent readings of all active endpoints. |
+| wait | afterRevision, timeoutMs | One reply with `revision` and `changed`. See [monitoring](#monitoring). |
 | disconnect | sessionId | Close once, clear schedule, allow rejoining |
 | block | sessionId, seconds | Close the current handle and attempt to close each retry during the cooldown |
 | schedule | sessionId, graceSeconds, optional blockSeconds | Release after grace, then optionally block. Rejects duplicates with `scheduled`. |
@@ -72,6 +73,16 @@ To change a pending schedule, capture its `sessionId` and `policyId`. Send both 
 To cancel a specific policy, send `deviceId` and `policyId` with `cancel` or `unblock`. The same policy ID covers grace and the subsequent block. An expired or replaced policy returns `stale_policy` for a retained device. A forgotten idle device returns `unknown_device`. Omitting the ID clears whichever policy is active at execution time. Check `describe` for operation and field support on older v1 binaries. Never retry without the condition.
 
 Durations are integer seconds from 1 to 86400. For schedule and reschedule, omitted or zero blockSeconds means disconnect only. Grace follows the same Windows device identity across early departure and rejoin. Mutations require the current connection's opaque sessionId, except cancellation by publisher-local deviceId. No durable identifiers. Capture sessionId when associating work with a connection. Never resolve an old IP again to perform a delayed action.
+
+### Monitoring
+
+Most successful session replies contain a snapshot with `state`, `revision`, `limit`, `clientCount`, `hostAddress`, `connectionErrors`, `closeErrors` and `devices`. The exceptions are `lookup`, `wait` and `stop`. Older v1 binaries may omit new fields and return only `sessionId` from `lookup`.
+
+Send `{"v":1,"op":"wait","afterRevision":0,"timeoutMs":5000}` with the last snapshot's revision in place of zero. Use a nonnegative 64-bit integer and a timeout of 1–30000 ms. A different revision returns immediately. A normal timeout returns `changed: false` and the current revision. Keep the transport deadline longer. The serialized pipe cannot handle another command, including `stop`, until this reply arrives. Choose a short wait when mutations need low latency. Simulation waits in real time and only `advance` moves the simulated clock.
+
+When `changed` is true, read `status` and compare its active session IDs with the previous set. Apply join policies only to new IDs. This avoids reapplying a cancelled policy to the same session. Several changes can coalesce and short-lived sessions can disappear between reads. Managed changes include joins, departures, limit changes, scheduled releases, retry closes and cooldown expiry. Refresh `status` separately for DHCP address changes or countdown display.
+
+A device record contains `deviceId`, `sessionId`, `address`, `policyId`, `graceSeconds`, `blockSeconds` and `retryCloses`. Offline records with pending timers have null session and addresses. Retry counts measure close attempts and can reset after idle eviction. Stop returns the closed state and final error counts. Check actual connectivity separately.
 
 When no current endpoint is available, hostAddress is a best-effort hint based on a unique active Wi-Fi Direct interface IPv4 address. It may initially be null. Poll status until available and validate before binding a service. A connected client's local endpoint takes precedence. Startup rejects a pre-existing active Wi-Fi Direct IPv4 interface as busy.
 

@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Replace pending releases atomically with `ReschedulePolicy` or `reschedule`. Read current policy details with `LookupClient` or `lookup`.
+- Wait for managed changes over the serialized CLI using `wait`. Cooldown expiry now wakes managed waiters.
 
 ## 0.1.0
 

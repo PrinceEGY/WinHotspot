@@ -157,6 +157,10 @@ for raw in sys.stdin:
         continue
 
     if mode == "echo_params":
+        if op == "wait" and req.get("afterRevision") == 999:
+            time.sleep(0.25)
+            emit({"v": 1, "ok": True, "data": {"revision": 999, "changed": False}})
+            continue
         emit({"v": 1, "ok": True, "data": {"req": req}})
         continue
 
@@ -423,7 +427,7 @@ class FakeChildClientTests(unittest.IsolatedAsyncioTestCase):
                 await client.request("start", ssid="Demo", passphrase=secret, bad=object())
             self.assertNotIn(secret, str(ctx.exception))
 
-    async def test_reschedule_request_payloads(self) -> None:
+    async def test_reschedule_and_wait_request_payloads_and_wait_timeout_padding(self) -> None:
         async with self._client("echo_params", request_timeout=0.1, close_timeout=0.2) as client:
             r1 = await client.reschedule("sid-1", "pol-1", grace_seconds=10)
             self.assertEqual(
@@ -442,6 +446,14 @@ class FakeChildClientTests(unittest.IsolatedAsyncioTestCase):
                     "blockSeconds": 30,
                 },
             )
+            w1 = await client.wait(5, 250)
+            self.assertEqual(w1["req"], {"v": 1, "op": "wait", "afterRevision": 5, "timeoutMs": 250})
+            # Default transport timeout automatically accommodates valid wait timeout_ms.
+            w2 = await client.wait(999, 1000)
+            self.assertEqual(w2, {"revision": 999, "changed": False})
+            # Explicit timeout= still bounds the exchange.
+            with self.assertRaises(HotspotTimeoutError):
+                await client.wait(999, 1000, timeout=0.05)
 
 
 @unittest.skipUnless(DEFAULT_EXECUTABLE.is_file(), "Published CLI required")
@@ -528,6 +540,24 @@ class SimulatedCliIntegrationTests(unittest.IsolatedAsyncioTestCase):
             snapshot = await client.status()
             self.assertEqual(snapshot["devices"][0]["retryCloses"], 1)
             self.assertNotIn(secret, json.dumps(snapshot))
+
+            # Bounded wait times out cleanly while unchanged, then reports cooldown expiry.
+            blocked_rev = snapshot["revision"]
+            self.assertEqual(
+                await client.wait(blocked_rev, 20),
+                {"revision": blocked_rev, "changed": False},
+            )
+            expired = await client.advance(30)
+            self.assertEqual(expired["devices"], [])
+            waited = await client.wait(blocked_rev, 5000)
+            self.assertTrue(waited["changed"])
+            self.assertEqual(waited["revision"], expired["revision"])
+
+            # Diff active sessionIds to detect new joins across reconnects.
+            seen = {d["sessionId"] for d in expired["devices"] if d["sessionId"]}
+            rejoined = await client.join("A", address)
+            active = {d["sessionId"] for d in rejoined["devices"] if d["sessionId"]}
+            self.assertEqual(len(active - seen), 1)
 
             auto = await client.policy(None)
             self.assertIsNone(auto["limit"])

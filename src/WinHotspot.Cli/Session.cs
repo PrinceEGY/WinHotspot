@@ -7,6 +7,7 @@ using static CommandCatalog;
 internal sealed class Session(bool simulated, Stream? input = null)
 {
     internal const int MaxRequestBytes = 64 * 1024;
+    internal const int MaxWaitTimeoutMs = 30_000;
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     private readonly LineReader reader = new(input ?? Console.OpenStandardInput(), MaxRequestBytes);
@@ -51,7 +52,8 @@ internal sealed class Session(bool simulated, Stream? input = null)
                     }
                     Reply(await Execute(request, op, token));
                 }
-                catch (Exception e) when (!stopping && e is not (OperationCanceledException or IOException))
+                catch (Exception e) when (!stopping && e is not (OperationCanceledException or IOException) &&
+                    owner?.Completion.IsCompleted != true)
                 {
                     Fail(e);
                 }
@@ -128,6 +130,8 @@ internal sealed class Session(bool simulated, Stream? input = null)
         Guid Id(string field) => Guid.TryParse(Str(field), out var id) ? id : throw Invalid($"'{field}' must be a UUID.");
         int Number(string field) => q.GetProperty(field) is { ValueKind: JsonValueKind.Number } value &&
             value.TryGetInt32(out var number) ? number : throw Invalid($"'{field}' must be a 32-bit integer.");
+        long Int64(string field) => q.GetProperty(field) is { ValueKind: JsonValueKind.Number } value &&
+            value.TryGetInt64(out var number) ? number : throw Invalid($"'{field}' must be a 64-bit integer.");
         int? Limit()
         {
             if (!q.TryGetProperty("limit", out var value) || value.ValueKind == JsonValueKind.Null) return null;
@@ -155,6 +159,22 @@ internal sealed class Session(bool simulated, Stream? input = null)
         switch (op)
         {
             case "lookup": return peers.LookupClient(Str("address"));
+            case "wait":
+                var afterRevision = Int64("afterRevision");
+                if (afterRevision < 0) throw Invalid("'afterRevision' must be nonnegative.");
+                var timeoutMs = Number("timeoutMs");
+                if (timeoutMs is < 1 or > MaxWaitTimeoutMs)
+                    throw Invalid($"'timeoutMs' must be between 1 and {MaxWaitTimeoutMs}.");
+                long revision;
+                try
+                {
+                    revision = await peers.WaitForChangeAsync(afterRevision)
+                        .WaitAsync(TimeSpan.FromMilliseconds(timeoutMs), token);
+                }
+                catch (TimeoutException) { revision = peers.RefreshRevision(); }
+                if (peers.IsStopped && owner != null)
+                    throw OwnerStopped(await owner.Completion.WaitAsync(token));
+                return new WaitResult(revision, revision != afterRevision);
             case "policy": peers.SetLimit(Limit()); break;
             case "disconnect": peers.Disconnect(Id("sessionId")); break;
             case "block": peers.Block(Id("sessionId"), Number("seconds")); break;

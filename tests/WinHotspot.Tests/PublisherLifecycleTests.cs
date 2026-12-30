@@ -258,6 +258,30 @@ public class PublisherLifecycleTests
     }
 
     [Fact]
+    public async Task AutomaticTimerWakesWaitForChangeOnCooldownExpiryAndPreservesPendingRejection()
+    {
+        var b = new Backend();
+        await using var owner = await b.StartOwner();
+        var link = new Link();
+        await b.Requested(() => new Request(Task.FromResult<ILink>(link)));
+        owner.Clients.Block(owner.Clients.Lookup("192.0.2.1"), 1);
+        var blockedRev = owner.Clients.Status().Revision;
+
+        var source = new TaskCompletionSource<ILink>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var retry = owner.Clients.ConnectAsync("A", () => source.Task);
+
+        var nextRev = await owner.Clients.WaitForChangeAsync(blockedRev).WaitAsync(Deadline);
+        Assert.True(nextRev > blockedRev);
+        Assert.Empty(owner.Clients.Status().Devices);
+
+        var late = new Link();
+        source.SetResult(late);
+        await retry.WaitAsync(Deadline);
+        Assert.Equal(1, late.Closes);
+        Assert.Empty(owner.Clients.Status().Devices);
+    }
+
+    [Fact]
     public async Task AutomaticTimerRearmsWhenRescheduleShortensDeadline()
     {
         var b = new Backend();

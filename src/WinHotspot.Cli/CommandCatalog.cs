@@ -16,6 +16,7 @@ internal static class CommandCatalog
         Contract = JsonNode.Parse(stream)!.AsObject();
         Contract["implementationVersion"] = ReadImplementationVersion();
         Contract["constraints"]!["maxRequestBytes"] = Session.MaxRequestBytes;
+        Contract["constraints"]!["waitTimeoutMs"]!["max"] = Session.MaxWaitTimeoutMs;
         var session = Contract["session"]!;
         session["maxRequestBytes"] = Session.MaxRequestBytes;
         var fields = new JsonObject();

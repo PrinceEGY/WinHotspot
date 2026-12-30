@@ -100,6 +100,8 @@ static async Task HandleUploadAsync(ManagedHotspot owner, string remoteAddress, 
 
 Use `LookupClient` for the current session and timer details in one call. Save the ID returned by `SchedulePolicy` to change a pending release with `ReschedulePolicy(sessionId, policyId, ...)`. Save the new ID after a successful change. To cancel a schedule or cooldown, use `CancelPolicy(deviceId, policyId)`.
 
+Use `WaitForChangeAsync(snapshot.Revision)` or the CLI's bounded `wait` operation to monitor managed changes, including cooldown expiry. Compare active session IDs across snapshots to detect joins. See the [.NET guide](docs/nuget.md).
+
 ### Python, PowerShell, Node.js and other subprocess hosts
 
 Use the standalone EXE. The [asyncio client](examples/winhotspot.py) serializes exchanges, validates replies and discards the child after a timeout. Copy the module or install it locally with `python -m pip install .` from the repository root. The [Python guide](docs/python.md) covers a clean environment, cancellation and recovery. The CLI executable is separate.

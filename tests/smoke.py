@@ -115,7 +115,7 @@ assert contract["capabilities"]["physicalCapacity"] == "unknown"
 assert contract["schemas"]["responses"]["capabilities"]["reportedMaxMobileApClients"] == "integer|null"
 assert contract["session"]["maxRequestBytes"] == MAX_REQUEST_BYTES
 assert set(contract["session"]["fields"]) == {
-    "start", "status", "lookup", "disconnect", "block", "unblock", "schedule", "reschedule",
+    "start", "status", "lookup", "wait", "disconnect", "block", "unblock", "schedule", "reschedule",
     "cancel", "policy", "stop", "join", "leave", "advance"
 }
 expected_errors = {
@@ -132,16 +132,20 @@ for code_name, exit_code in expected_errors.items():
     assert contract["errors"][code_name]["description"]
 assert set(contract["schemas"]["operations"]) == set(contract["session"]["fields"])
 assert set(contract["schemas"]["envelope"]) == {"request", "success", "error"}
-assert set(contract["schemas"]["responses"]) == {"capabilities", "snapshot", "device", "lookup", "stop"}
+assert set(contract["schemas"]["responses"]) == {"capabilities", "snapshot", "device", "lookup", "wait", "stop"}
 assert contract["constraints"]["maxRequestBytes"] == MAX_REQUEST_BYTES
+assert contract["constraints"]["afterRevision"] == {"min": 0}
+assert contract["constraints"]["waitTimeoutMs"] == {"min": 1, "max": 30000}
 assert contract["constraints"]["address"]["rejectOctal"] is True
 assert contract["constraints"]["passphrase"]["secret"] is True
 assert "simulation only" in run("help", "join").lower()
 assert "blockSeconds" in run("help", "schedule")
 assert "policyId" in run("help", "reschedule")
+assert "timeoutMs" in run("help", "wait")
 assert "session stdin" in json.loads(run("status", "--json", code=2))["error"]["message"]
 assert json.loads(run("help", "schedule", "--json"))["data"] == contract["schemas"]["operations"]["schedule"]
 assert json.loads(run("help", "reschedule", "--json"))["data"] == contract["schemas"]["operations"]["reschedule"]
+assert json.loads(run("help", "wait", "--json"))["data"] == contract["schemas"]["operations"]["wait"]
 assert json.loads(run("help", secret, "--json", code=2))["error"]["code"] == "invalid_argument"
 for op, schema in contract["schemas"]["operations"].items():
     assert schema["summary"] and op in contract["session"]["fields"]
@@ -304,11 +308,34 @@ for limit in (1, 2, None):
         sim.call("join", device="a", address=address)
         again = sim.call("lookup", address=address)["sessionId"]
         assert again != sid
-        sim.call("block", sessionId=again, seconds=10)
+        blocked_state = sim.call("block", sessionId=again, seconds=10)
         # Blocked fake must be cleaned up
         sim.call("leave", "invalid_argument", 2, device="a")
+        # Bounded wait validation, timeout and cooldown-expiry revision wake.
+        sim.call("wait", "invalid_argument", 2, afterRevision=-1, timeoutMs=10)
+        sim.call("wait", "invalid_argument", 2, afterRevision=0, timeoutMs=0)
+        sim.call("wait", "invalid_argument", 2, afterRevision=0, timeoutMs=30001)
+        blocked_rev = blocked_state["revision"]
+        waited_timeout = sim.call("wait", afterRevision=blocked_rev, timeoutMs=20)
+        assert set(waited_timeout) == set(contract["schemas"]["responses"]["wait"])
+        assert waited_timeout == {"revision": blocked_rev, "changed": False}
+        mid_block = sim.call("advance", seconds=5)
+        assert mid_block["revision"] == blocked_rev
+        after_block = sim.call("advance", seconds=5)
+        assert after_block["revision"] > blocked_rev
+        assert all(item["deviceId"] != a["deviceId"] for item in after_block["devices"])
+        waited_changed = sim.call("wait", afterRevision=blocked_rev, timeoutMs=5000)
+        assert waited_changed == {"revision": after_block["revision"], "changed": True}
+        d0 = sim.call("join", device="a", address=address)["devices"][0]
+        sim.call("block", sessionId=d0["sessionId"], seconds=10)
         sim.call("unblock", deviceId=a["deviceId"])
         d = sim.call("join", device="a", address=address)["devices"][0]
+        seen_sessions = {d["sessionId"]}
+        sim.call("leave", device="a")
+        rejoined_snap = sim.call("join", device="a", address=address)
+        active_sessions = {item["sessionId"] for item in rejoined_snap["devices"] if item["sessionId"]}
+        assert active_sessions - seen_sessions
+        d = rejoined_snap["devices"][0]
         sim.call("schedule", sessionId=d["sessionId"], graceSeconds=1, blockSeconds=2)
         assert all(item["deviceId"] != d["deviceId"] for item in sim.call("advance", seconds=10)["devices"])
         # Schedule-expired fake must be cleaned up

@@ -278,6 +278,23 @@ class WinHotspotClient:
         """Capture the current client and session ID. Never resolve an old IP for a delayed action."""
         return await self.request("lookup", timeout=timeout, address=address)
 
+    async def wait(
+        self,
+        after_revision: int,
+        timeout_ms: int,
+        *,
+        timeout: Optional[float] = None,
+    ) -> dict[str, Any]:
+        """Wait up to timeout_ms for a managed change. Other requests queue behind this one."""
+        if timeout is None and _is_int(timeout_ms) and timeout_ms > 0:
+            timeout = max(self._request_timeout, min(timeout_ms, 30000) / 1000.0 + 15.0)
+        return await self.request(
+            "wait",
+            timeout=timeout,
+            afterRevision=after_revision,
+            timeoutMs=timeout_ms,
+        )
+
     async def disconnect(self, session_id: str, *, timeout: Optional[float] = None) -> dict[str, Any]:
         """Close the captured session once. A phone may rejoin immediately."""
         return await self.request("disconnect", timeout=timeout, sessionId=session_id)

@@ -47,12 +47,18 @@ using WinHotspot;
 static async Task<string> HostAsync(string secret, CancellationToken stop)
 {
     await using var owner = await ManagedHotspot.StartAsync("OfflineDemo", secret, 2, stop);
+    var seenSessions = new HashSet<Guid>();
     while (true)
     {
         var state = owner.Clients.Status();
         if (state.State == "closed") break;
-        Console.WriteLine(state.ClientCount);
-        await owner.Clients.WaitForChangeAsync(state.Revision);
+        var current = state.Devices
+            .Where(d => d.SessionId.HasValue)
+            .ToDictionary(d => d.SessionId!.Value);
+        foreach (var joined in current.Keys.Except(seenSessions))
+            Console.WriteLine($"Joined session {joined} ({current[joined].Address ?? "pending DHCP"})");
+        seenSessions = current.Keys.ToHashSet();
+        await owner.Clients.WaitForChangeAsync(state.Revision, stop);
     }
     var result = await owner.Termination;
     Console.WriteLine($"Close errors {result.CloseErrors}, timed out {result.TimedOut}");
@@ -88,7 +94,7 @@ static (Guid DeviceId, Guid SessionId, Guid PolicyId)? ScheduleRelease(ManagedHo
 
 Keep the returned tuple with this publisher. Use `owner.Clients.ReschedulePolicy(sessionId, policyId, graceSeconds, blockSeconds)` to replace a pending schedule atomically. Supply the full desired cooldown and save the new policy ID. Invalid or stale replacements leave the existing timer alone. Duplicate schedules still return `scheduled`. To clear just that policy, use `owner.Clients.CancelPolicy(deviceId, policyId)`. An expired or replaced policy raises `stale_policy`. An evicted idle record returns `unknown_device`.
 
-Controller methods synchronize state internally. Endpoint reads and closes can synchronously call Windows. Avoid using them on a latency-sensitive UI thread. The change waiter coalesces notifications and wakes on stop. Countdown changes, DHCP updates and passive block expiry require a fresh snapshot.
+Controller methods synchronize state internally. Endpoint reads and closes can call Windows synchronously. The change waiter coalesces notifications and wakes on connection changes, policy updates, cooldown expiry and owner stop. Compare active session IDs across snapshots to detect joins. Read fresh snapshots separately for timers and addresses.
 
 The string `Completion` remains available. Inspect `Termination` for cleanup errors and timeout status. The 10-second cleanup deadline can return `stop_failed` with outstanding work. Ownership is retained until that work drains, potentially until process exit. Use the CLI if your host must be able to terminate a wedged owner. A clean managed close cannot establish physical disassociation.
 

@@ -19,7 +19,7 @@ The example prints a snapshot with zero admitted clients, one pending cooldown a
 
 ## Integrate with asyncio
 
-Save this as `demo.py` and run `./.venv/Scripts/python.exe demo.py $cli`. The example uses a simulated clock. It looks up a client, changes a scheduled release and cancels the replacement.
+Save this as `demo.py` and run `./.venv/Scripts/python.exe demo.py $cli`. The example uses a simulated clock. It detects a new session, looks up that client, changes a scheduled release and cancels the replacement.
 
 ```python
 import asyncio
@@ -30,8 +30,18 @@ from winhotspot import WinHotspotClient
 
 async def main(executable):
     async with WinHotspotClient(executable=executable, simulate=True) as owner:
-        await owner.start("Demo", "fixture-only", limit=2)
+        snapshot = await owner.start("Demo", "fixture-only", limit=2)
+        seen_sessions = {d["sessionId"] for d in snapshot["devices"] if d["sessionId"]}
+
         await owner.join("phone", "192.0.2.2")
+        waited = await owner.wait(snapshot["revision"], timeout_ms=5000)
+        if waited["changed"]:
+            snapshot = await owner.status()
+            active = {d["sessionId"] for d in snapshot["devices"] if d["sessionId"]}
+            new_joins = active - seen_sessions
+            seen_sessions = active
+            print("new joins:", len(new_joins))
+
         client = await owner.lookup("192.0.2.2")
         session = client["sessionId"]
         scheduled = await owner.schedule(session, grace_seconds=5, block_seconds=30)
@@ -47,12 +57,13 @@ async def main(executable):
 asyncio.run(main(sys.argv[1]))
 ```
 
-Expect a count of one and a closed result with both error counters at zero. In a running event loop, await the coroutine directly.
+Expect `new joins: 1`, a count of one, and a closed result with both error counters at zero. In a running event loop, await the coroutine directly.
 
 ## Live use and recovery
 
 - Live hosting requires Windows and a compatible adapter. To try it deliberately, run `python examples/session.py --exe $cli --live`. The example prompts privately for the passphrase. In an application set `simulate=False` and remove the simulated `join`, `leave` and `advance` calls. Never reuse the demo passphrase.
 - You can construct the client before `asyncio.run()`. Open, use and close it on one event loop. The wrapper serializes exchanges. Use `await owner.policy(2)` or `await owner.policy(None)` to change admission while running. Read the final counters from `stop()` when you need shutdown diagnostics.
 - `await owner.lookup(address)` returns the current client record, including `sessionId`. Keep the captured session ID for delayed work. Use `await owner.reschedule(session_id, policy_id, grace_seconds, block_seconds)` to replace a pending schedule and save the replacement policy ID. Check `HotspotRequestError.code` and skip stale actions.
+- Use `result = await owner.wait(snapshot["revision"], timeout_ms=5000)` to wait for managed changes, including cooldown expiry. Choose 1–30000 ms. Other exchanges queue behind this request. By default the transport allows at least 15 seconds beyond a valid wait. An explicit `timeout` overrides that allowance. If `result["changed"]` is true, read `await owner.status()` and compare active session IDs. Refresh separately to check address changes.
 - On `HotspotTransportError` (including `HotspotTimeoutError`), cancellation of an in-flight exchange or a terminal publisher failure, discard stale IDs and explicitly start a fresh session. A timed-out operation might have succeeded. Never replay it automatically.
 - Defaults are 45 seconds per exchange, 15 seconds for initial cleanup and 1 MiB per reply. Configure `request_timeout`, `close_timeout` and `max_line_bytes` on the client. Requests still have a 64 KiB protocol limit. See [troubleshooting](https://github.com/PrinceEGY/WinHotspot/blob/main/docs/protocol.md#troubleshooting).

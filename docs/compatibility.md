@@ -41,6 +41,6 @@ The software limit counts admitted handles. Pending requests are bounded to 16 p
 
 Acquisition requests cancellation after 30 seconds. An acquisition still outstanding five seconds later initiates owner shutdown. The shutdown deadline bounds reporting, not native execution. Inspect the final counters even when the reason is disposed. After an unconfirmed stop, avoid immediately replacing the owner.
 
-Deadlines use the runtime's monotonic Environment.TickCount64. Sleep accounting can differ by runtime. Timers wake for scheduled releases. Block expiry is checked lazily. Under churn, the controller trims inactive records in batches once the table reaches 256 entries. Active policies, links and pending operations are preserved.
+Deadlines use the runtime's monotonic Environment.TickCount64. Sleep accounting can differ by runtime. Timers wake for scheduled releases and cooldown expiry. Under churn, the controller trims inactive records in batches once the table reaches 256 entries. Active policies, links and pending operations are preserved.
 
 The Python client defaults to a 1 MiB reply cap and permits a larger max_line_bytes. A transport error invalidates the pipe. Start a fresh session explicitly. The Node.js example needs Node 20 or later and always simulates. Python and PowerShell require an explicit live flag for network use.

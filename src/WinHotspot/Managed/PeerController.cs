@@ -16,7 +16,9 @@ public sealed class PeerController
         internal Guid? PolicyId;
         internal long? ReleaseAt;
         internal int Duration;
-        internal long BlockUntil;
+        internal long? BlockUntil;
+        // Explicit cancellation lifts an in-flight rejection. Timer expiry does not.
+        internal long UnblockGeneration;
         internal int Retries;
         internal long Generation;
         internal int Pending;
@@ -47,13 +49,14 @@ public sealed class PeerController
         changed = null;
     }
 
-    /// <summary>Wait for a managed connection or policy change since a snapshot, then refresh Status.
-    /// Does not signal DHCP changes, countdown ticks or passive cooldown expiry. Returns immediately on stop.</summary>
-    /// <param name="afterRevision">The <see cref="ManagedStatus.Revision"/> from the last snapshot.</param>
+    /// <summary>Wait for a managed connection, policy or cooldown-expiry change since a snapshot, then refresh Status.
+    /// Does not signal DHCP changes or per-second countdown ticks. Returns immediately on stop.</summary>
+    /// <param name="afterRevision">The nonnegative <see cref="ManagedStatus.Revision"/> from the last snapshot.</param>
     /// <param name="cancellationToken">Cancels this wait only. The publisher keeps running.</param>
     /// <returns>The current revision. Changes can be coalesced. Stop waiting when the snapshot state is closed.</returns>
     public Task<long> WaitForChangeAsync(long afterRevision, CancellationToken cancellationToken = default)
     {
+        Tick();
         lock (gate)
         {
             if (stopped || afterRevision != revision) return Task.FromResult(revision);
@@ -61,6 +64,15 @@ public sealed class PeerController
             return changed.Task.WaitAsync(cancellationToken);
         }
     }
+
+    // The wait timeout can race the automatic timer callback at a policy deadline.
+    internal long RefreshRevision()
+    {
+        Tick();
+        lock (gate) return revision;
+    }
+
+    internal bool IsStopped { get { lock (gate) return stopped; } }
 
     private int pending, nativeWork;
     private readonly TaskCompletionSource drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -79,7 +91,8 @@ public sealed class PeerController
     private void Arm()
     {
         if (timer == null || timerRunning || stopped) return;
-        var next = peers.Values.Min(p => p.ReleaseAt);
+        // Grace and cooldown are mutually exclusive phases of one policy.
+        var next = peers.Values.Min(p => p.ReleaseAt ?? p.BlockUntil);
         timer.Change(next.HasValue ? Math.Max(0, next.Value - clock()) : Timeout.Infinite, Timeout.Infinite);
     }
 
@@ -97,11 +110,11 @@ public sealed class PeerController
     internal int RetainedCount { get { lock (gate) return peers.Count; } }
 
     // History is only a convenience. Never evict a live policy, close, or queued acquisition.
-    private void TrimHistory(long now)
+    private void TrimHistory()
     {
         if (peers.Count < 256) return;
-        var idle = peers.Where(e => e.Value is { Link: null, ReleaseAt: null, Pending: 0, Closing: null }
-            && e.Value.BlockUntil <= now).OrderBy(e => e.Value.LastSeen).ToArray();
+        var idle = peers.Where(e => e.Value is { Link: null, ReleaseAt: null, BlockUntil: null, Pending: 0, Closing: null })
+            .OrderBy(e => e.Value.LastSeen).ToArray();
         foreach (var entry in idle.Take(Math.Max(0, idle.Length - 192))) peers.Remove(entry.Key);
     }
 
@@ -194,7 +207,7 @@ public sealed class PeerController
             if (pending >= 256) { Error(); return; }
             if (!peers.TryGetValue(id, out peer!))
             {
-                TrimHistory(clock());
+                TrimHistory();
                 peers.Add(id, peer = new(DeviceId(id)));
             }
             if (peer.Pending >= 16) { Error(); return; }
@@ -235,10 +248,12 @@ public sealed class PeerController
             if (closing != null) await closing.ConfigureAwait(false);
             Tick();
             bool reject;
+            long unblockGen;
             lock (gate)
             {
                 if (stopped || peer.Link != null) return;
                 reject = peer.BlockUntil > clock();
+                unblockGen = peer.UnblockGeneration;
                 // Never start a stale acquisition against a newly eligible connection.
                 if (!reject && (blockedAtArrival || peer.Generation != generation)) return;
             }
@@ -247,7 +262,7 @@ public sealed class PeerController
             Tick();
             bool Denied()
             {
-                if ((reject && peer.BlockUntil != 0) || peer.BlockUntil > clock())
+                if ((reject && peer.UnblockGeneration == unblockGen) || peer.BlockUntil > clock())
                 {
                     peer.Retries++;
                     Changed();
@@ -399,7 +414,7 @@ public sealed class PeerController
             p.Generation++;
             p.PolicyId = seconds == 0 ? null : policyId;
             p.ReleaseAt = null;
-            p.BlockUntil = clock() + seconds * 1000L;
+            p.BlockUntil = seconds == 0 ? null : clock() + seconds * 1000L;
             link = Detach(p);
             Arm();
         }
@@ -476,11 +491,12 @@ public sealed class PeerController
             Check();
             var p = peers.Values.FirstOrDefault(p => p.Id == deviceId)
                 ?? throw new HotspotException("unknown_device", "Device is unknown in this run.");
-            if (expected.HasValue && (p.PolicyId != expected || (p.ReleaseAt == null && p.BlockUntil <= clock())))
+            if (expected.HasValue && (p.PolicyId != expected || (p.ReleaseAt == null && !(p.BlockUntil > clock()))))
                 throw new HotspotException("stale_policy", "Policy is no longer active.");
             p.PolicyId = null;
             p.ReleaseAt = null;
-            p.BlockUntil = 0;
+            p.BlockUntil = null;
+            p.UnblockGeneration++;
             Changed();
             Arm();
         }
@@ -493,15 +509,28 @@ public sealed class PeerController
         {
             if (stopped) return;
             var now = clock();
+            bool anyChanged = false;
             foreach (var p in peers.Values)
             {
-                if (p.ReleaseAt is not long due || due > now) continue;
-                p.ReleaseAt = null;
-                p.BlockUntil = due + p.Duration * 1000L;
-                p.Generation++;
-                if (Detach(p) is { } link) (expired ??= []).Add((p, link));
-                else Changed();
+                if (p.ReleaseAt is long due && due <= now)
+                {
+                    p.ReleaseAt = null;
+                    var until = due + p.Duration * 1000L;
+                    p.BlockUntil = until > now ? until : null;
+                    if (p.BlockUntil == null) p.PolicyId = null;
+                    p.Generation++;
+                    if (Detach(p) is { } link) (expired ??= []).Add((p, link));
+                    else anyChanged = true;
+                }
+                else if (p.BlockUntil <= now)
+                {
+                    p.BlockUntil = null;
+                    p.PolicyId = null;
+                    anyChanged = true;
+                }
             }
+            if (anyChanged) Changed();
+            if (expired != null || anyChanged) Arm();
         }
         if (expired != null) CloseAll(expired);
     }

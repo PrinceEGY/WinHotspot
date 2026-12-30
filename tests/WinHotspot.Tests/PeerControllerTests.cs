@@ -374,18 +374,21 @@ public class PeerControllerTests
         Assert.Empty(p.Status().Devices);
     }
 
-    [Fact]
-    public async Task ExplicitUnblockSupersedesQueuedRejections()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExplicitUnblockSupersedesQueuedRejections(bool conditional)
     {
         var p = New();
         await Join(p, "a");
         var a = Assert.Single(p.Status().Devices);
-        p.Block(a.SessionId!.Value, 120);
+        var policy = p.BlockPolicy(a.SessionId!.Value, 120);
         var first = new TaskCompletionSource<ILink>();
         var request = p.ConnectAsync("a", () => first.Task);
         bool acquired = false;
         var queued = p.ConnectAsync("a", () => { acquired = true; return Task.FromResult<ILink>(new Link(null)); });
-        p.Unblock(a.DeviceId);
+        if (conditional) p.CancelPolicy(a.DeviceId, policy);
+        else p.Unblock(a.DeviceId);
         var link = new Link(null);
         first.SetResult(link);
         await Task.WhenAll(request, queued);
@@ -634,5 +637,121 @@ public class PeerControllerTests
         Assert.Equal("no_unique_client", Assert.Throws<HotspotException>(() => p.LookupClient("192.0.2.8")).Code);
         p.Stop();
         Assert.Equal("closed", Assert.Throws<HotspotException>(() => p.LookupClient("192.0.2.8")).Code);
+    }
+
+    [Fact]
+    public async Task TimeoutRefreshProcessesDuePoliciesBeforeReportingNoChange()
+    {
+        var p = New();
+        var link = await Join(p, "a");
+        p.Schedule(p.Lookup(link.Address!), 1, 2);
+        var revision = p.Status().Revision;
+        var waiting = p.WaitForChangeAsync(revision);
+        now = 999;
+        Assert.Equal(revision, p.RefreshRevision());
+        Assert.False(waiting.IsCompleted);
+        now = 1000;
+        var released = p.RefreshRevision();
+        Assert.True(released > revision);
+        Assert.Equal(released, await waiting.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.Equal(1, link.Closed);
+        now = 3000;
+        var expired = p.RefreshRevision();
+        Assert.True(expired > released);
+        Assert.Equal(expired, p.RefreshRevision());
+    }
+
+    [Fact]
+    public async Task CooldownExpiryAdvancesRevisionAndPreservesPendingRejection()
+    {
+        var p = New();
+        await Join(p, "a");
+        p.Block(p.Lookup("192.0.2.2"), 5);
+        var blockedRev = p.Status().Revision;
+        now = 4999;
+        p.Tick();
+        Assert.Equal(blockedRev, p.Status().Revision);
+
+        var waiter = p.WaitForChangeAsync(blockedRev);
+        Assert.False(waiter.IsCompleted);
+        now = 5000;
+        p.Tick();
+        var expiredRev = await waiter.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.True(expiredRev > blockedRev);
+        Assert.Empty(p.Status().Devices);
+        now = 6000;
+        p.Tick();
+        Assert.Equal(expiredRev, p.Status().Revision);
+
+        // Schedule -> cooldown -> natural expiry via WaitForChangeAsync.
+        await Join(p, "a");
+        p.SchedulePolicy(p.Lookup("192.0.2.2"), 2, 3);
+        now = 8000;
+        p.Tick();
+        var coolingRev = p.Status().Revision;
+        Assert.Equal(3, Assert.Single(p.Status().Devices).BlockSeconds);
+        now = 11000;
+        var afterCooldownRev = await p.WaitForChangeAsync(coolingRev).WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.True(afterCooldownRev > coolingRev);
+        Assert.Empty(p.Status().Devices);
+
+        // Natural expiry observed before acquire finishes must still reject the pending retry.
+        await Join(p, "a");
+        p.Block(p.Lookup("192.0.2.2"), 1);
+        var revBeforeExpiry = p.Status().Revision;
+        var source = new TaskCompletionSource<ILink>();
+        var retry = p.ConnectAsync("a", () => source.Task);
+        now = 12000;
+        var revAfterExpiry = await p.WaitForChangeAsync(revBeforeExpiry).WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.True(revAfterExpiry > revBeforeExpiry);
+        Assert.Empty(p.Status().Devices);
+        var late = new Link(null);
+        source.SetResult(late);
+        await retry;
+        Assert.Equal(1, late.Closed);
+        Assert.Empty(p.Status().Devices);
+        Assert.Equal(0, (await Join(p, "a")).Closed);
+
+        Assert.Equal(p.Status().Revision, await p.WaitForChangeAsync(-1));
+    }
+
+    [Fact]
+    public async Task DiffingSessionIdsDetectsNewJoinsAcrossRejoinAndSwap()
+    {
+        var p = New();
+        var initial = p.Status();
+        var seen = new HashSet<Guid>();
+        var rev = initial.Revision;
+
+        var first = await Join(p, "a", "192.0.2.2");
+        rev = await p.WaitForChangeAsync(rev).WaitAsync(TimeSpan.FromSeconds(2));
+        var snap1 = p.Status();
+        var current1 = snap1.Devices.Where(d => d.SessionId.HasValue).Select(d => d.SessionId!.Value).ToHashSet();
+        var joined1 = current1.Except(seen).ToArray();
+        var sid1 = Assert.Single(joined1);
+        seen = current1;
+
+        // Same device departs and rejoins before the next poll: ClientCount stays 1 and DeviceId is unchanged.
+        first.Callback!();
+        var second = await Join(p, "a", "192.0.2.2");
+        rev = await p.WaitForChangeAsync(rev).WaitAsync(TimeSpan.FromSeconds(2));
+        var snap2 = p.Status();
+        Assert.Equal(1, snap2.ClientCount);
+        var current2 = snap2.Devices.Where(d => d.SessionId.HasValue).Select(d => d.SessionId!.Value).ToHashSet();
+        var sid2 = Assert.Single(current2.Except(seen));
+        Assert.NotEqual(sid1, sid2);
+        Assert.Equal(sid1, Assert.Single(seen.Except(current2)));
+        seen = current2;
+
+        // One device leaves and a different device joins before the next poll.
+        second.Callback!();
+        await Join(p, "b", "192.0.2.3");
+        rev = await p.WaitForChangeAsync(rev).WaitAsync(TimeSpan.FromSeconds(2));
+        var snap3 = p.Status();
+        Assert.Equal(1, snap3.ClientCount);
+        var current3 = snap3.Devices.Where(d => d.SessionId.HasValue).Select(d => d.SessionId!.Value).ToHashSet();
+        var sid3 = Assert.Single(current3.Except(seen));
+        Assert.NotEqual(sid2, sid3);
+        Assert.Equal(sid2, Assert.Single(seen.Except(current3)));
     }
 }

@@ -123,6 +123,10 @@
         "blockSeconds": "integer",
         "retryCloses": "integer"
       },
+      "wait": {
+        "revision": "integer",
+        "changed": "boolean"
+      },
       "stop": {
         "state": "closed",
         "connectionErrors": "integer",
@@ -150,6 +154,14 @@
           "address": "ipv4"
         },
         "response": "lookup"
+      },
+      "wait": {
+        "summary": "Wait 1 to 30000 ms for a change since the last snapshot revision. Returns changed=false on timeout.",
+        "request": {
+          "afterRevision": "integer",
+          "timeoutMs": "integer"
+        },
+        "response": "wait"
       },
       "disconnect": {
         "summary": "Close this session once. A reconnect gets a new sessionId.",
@@ -271,6 +283,13 @@
       "max": 86400,
       "defaultValue": 0,
       "zeroMeaning": "disconnect only"
+    },
+    "afterRevision": {
+      "min": 0
+    },
+    "waitTimeoutMs": {
+      "min": 1,
+      "max": 30000
     },
     "address": {
       "format": "canonical dotted-quad IPv4 or ::ffff: followed by canonical IPv4",
