@@ -115,7 +115,13 @@
         "retryCloses": "integer"
       },
       "lookup": {
-        "sessionId": "uuid"
+        "deviceId": "uuid",
+        "policyId": "uuid|null",
+        "sessionId": "uuid",
+        "address": "ipv4",
+        "graceSeconds": "integer",
+        "blockSeconds": "integer",
+        "retryCloses": "integer"
       },
       "stop": {
         "state": "closed",
@@ -139,7 +145,7 @@
         "response": "snapshot"
       },
       "lookup": {
-        "summary": "Capture the current sessionId for a unique IPv4 address before starting delayed work.",
+        "summary": "Capture the current client snapshot and sessionId for a unique IPv4 address before starting delayed work.",
         "request": {
           "address": "ipv4"
         },

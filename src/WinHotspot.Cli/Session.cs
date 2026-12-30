@@ -154,7 +154,7 @@ internal sealed class Session(bool simulated, Stream? input = null)
         var peers = controller ?? throw new HotspotException("closed", "Send start first in this same session process.");
         switch (op)
         {
-            case "lookup": return new LookupResult(peers.Lookup(Str("address")));
+            case "lookup": return peers.LookupClient(Str("address"));
             case "policy": peers.SetLimit(Limit()); break;
             case "disconnect": peers.Disconnect(Id("sessionId")); break;
             case "block": peers.Block(Id("sessionId"), Number("seconds")); break;

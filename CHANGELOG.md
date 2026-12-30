@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Read current policy details with `LookupClient` or `lookup`.
+
 ## 0.1.0
 
 First public release of the Windows library, standalone CLI and optional Python client. Host an offline Wi-Fi Direct network for ordinary Wi-Fi devices and manage connections from your application.

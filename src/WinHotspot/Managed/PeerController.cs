@@ -325,7 +325,21 @@ public sealed class PeerController
     /// <returns>The session ID to capture before starting delayed work.</returns>
     /// <exception cref="ArgumentNullException">The address is null.</exception>
     /// <exception cref="HotspotException">The address is unsupported, lookup is inconclusive or the controller has closed.</exception>
-    public Guid Lookup(IPAddress address)
+    public Guid Lookup(IPAddress address) => LookupClient(address).SessionId!.Value;
+
+    /// <summary>Resolve a unique active address and return the client's current snapshot fields.</summary>
+    /// <param name="address">Current canonical IPv4 address, optionally prefixed with <c>::ffff:</c>.</param>
+    /// <returns>The matched client with its current <see cref="ManagedClient.SessionId"/>, <see cref="ManagedClient.DeviceId"/> and policy state.</returns>
+    /// <exception cref="HotspotException">Check <see cref="HotspotException.Code"/> for invalid_argument,
+    /// no_unique_client or closed. Skip the mutation when the address cannot be correlated safely.</exception>
+    public ManagedClient LookupClient(string address) => LookupClient(ParseAddress(address));
+
+    /// <summary>Resolve a current IPv4 endpoint to its client record. Fails closed during membership changes or incomplete DHCP.</summary>
+    /// <param name="address">Current IPv4 or IPv4-mapped peer address from the application connection.</param>
+    /// <returns>The matched client with a non-null <see cref="ManagedClient.SessionId"/> and canonical IPv4 <see cref="ManagedClient.Address"/>.</returns>
+    /// <exception cref="ArgumentNullException">The address is null.</exception>
+    /// <exception cref="HotspotException">The address is unsupported, lookup is inconclusive or the controller has closed.</exception>
+    public ManagedClient LookupClient(IPAddress address)
     {
         ArgumentNullException.ThrowIfNull(address);
         var target = ParseAddress(address.ToString()).ToString();
@@ -337,10 +351,13 @@ public sealed class PeerController
         if (matches.Length == 1 && snapshot.Endpoints.All(e => e.Address != null) &&
             snapshot.Endpoints.All(e => Read(e.Link) == (e.Address, e.Local)))
         {
+            Tick();
             lock (gate)
             {
                 Check();
-                if (membership == snapshot.Version) return matches[0].Session;
+                if (membership == snapshot.Version &&
+                    peers.Values.FirstOrDefault(p => p.Session == matches[0].Session) is { } peer)
+                    return ToClient(peer, target, clock());
             }
         }
         lock (gate) Check();
@@ -517,6 +534,16 @@ public sealed class PeerController
         return (version, current);
     }
 
+    private static ManagedClient ToClient(Peer p, string? address, long now)
+    {
+        int Remaining(long? at) => (int)(Math.Max(0, (at ?? 0) - now + 999) / 1000);
+        return new(p.Id, p.Session, address, Remaining(p.ReleaseAt),
+            Remaining(p.BlockUntil), p.Retries)
+        {
+            PolicyId = p.ReleaseAt != null || p.BlockUntil > now ? p.PolicyId : null
+        };
+    }
+
     /// <summary>Refresh addresses and report current connections, pending policies and close errors.</summary>
     /// <returns>A point-in-time snapshot. Use its revision with <see cref="WaitForChangeAsync"/>.</returns>
     /// <remarks>Processes due releases and can synchronously read native endpoints. Run off the UI thread.</remarks>
@@ -532,14 +559,8 @@ public sealed class PeerController
         lock (gate)
         {
             var now = clock();
-            int Remaining(long? at) => (int)(Math.Max(0, (at ?? 0) - now + 999) / 1000);
             var devices = peers.Values.Where(p => p.Link != null || p.ReleaseAt != null || p.BlockUntil > now)
-                .Select(p => new ManagedClient(p.Id, p.Session,
-                    p.Session is Guid id ? addresses.GetValueOrDefault(id) : null, Remaining(p.ReleaseAt),
-                    Remaining(p.BlockUntil), p.Retries)
-                {
-                    PolicyId = p.ReleaseAt != null || p.BlockUntil > now ? p.PolicyId : null
-                }).ToArray();
+                .Select(p => ToClient(p, p.Session is Guid id ? addresses.GetValueOrDefault(id) : null, now)).ToArray();
             return new(stopped ? "closed" : "running", limit, Count, devices, errors, closeErrors,
                 stopped || snapshot.Version != membership ? null : host) { Revision = revision };
         }

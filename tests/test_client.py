@@ -459,8 +459,9 @@ class SimulatedCliIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(secret, json.dumps(started))
 
             address = "192.0.2.2"
-            await client.join("A", address)
+            joined = await client.join("A", address)
             session = await client.lookup(address)
+            self.assertEqual(session, joined["devices"][0])
             sid = session["sessionId"]
 
             await client.schedule(sid, grace_seconds=5, block_seconds=30)

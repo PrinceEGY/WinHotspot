@@ -275,7 +275,7 @@ class WinHotspotClient:
         return await self.request("status", timeout=timeout)
 
     async def lookup(self, address: str, *, timeout: Optional[float] = None) -> dict[str, Any]:
-        """Capture result['sessionId'] now. Never resolve an old IP for a delayed action."""
+        """Capture the current client and session ID. Never resolve an old IP for a delayed action."""
         return await self.request("lookup", timeout=timeout, address=address)
 
     async def disconnect(self, session_id: str, *, timeout: Optional[float] = None) -> dict[str, Any]:

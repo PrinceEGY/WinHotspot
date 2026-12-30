@@ -152,7 +152,8 @@ with SimSession() as demo:
     demo.call(secret, "invalid_argument")
     demo.call("status", "invalid_argument", **{secret: secret})
     started, joined, found, stopped = [demo.send(json.dumps(step)) for step in example]
-    assert found["sessionId"] == joined["devices"][0]["sessionId"]
+    assert set(found) == set(contract["schemas"]["responses"]["lookup"])
+    assert found == joined["devices"][0]
     assert started["state"] == "running" and stopped["state"] == "closed"
 with SimSession() as demo:
     demo.call("start", ssid="demo", passphrase=secret)
@@ -252,9 +253,11 @@ for limit in (1, 2, None):
         assert set(contract["schemas"]["responses"]["device"]) == set(a)
         # Octal equivalent of 192.0.2.8 must not match via lookup
         sim.call("lookup", "invalid_argument", 2, address="192.0.2.010")
-        sid = sim.call("lookup", address=address)["sessionId"]
-        assert sid == a["sessionId"]
-        assert sim.call("lookup", address="::ffff:" + address)["sessionId"] == sid
+        found_a = sim.call("lookup", address=address)
+        assert set(found_a) == set(contract["schemas"]["responses"]["lookup"])
+        assert found_a == a
+        sid = found_a["sessionId"]
+        assert sim.call("lookup", address="::ffff:" + address) == found_a
         state = sim.call("join", device="b", address="192.0.2.3")
         assert state["clientCount"] == (1 if limit == 1 else 2)
         if limit == 1:

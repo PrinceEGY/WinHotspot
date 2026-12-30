@@ -1,3 +1,5 @@
+using System.Net;
+
 namespace WinHotspot.Tests;
 
 public class PeerControllerTests
@@ -523,5 +525,50 @@ public class PeerControllerTests
         }
         p.Stop();
         Assert.All(owned, link => Assert.Equal(1, link.Closed));
+    }
+
+    [Fact]
+    public async Task LookupClientReturnsManagedClientAndPreservesLookup()
+    {
+        var p = New();
+        await Join(p, "a", "192.0.2.8");
+        var expected = Assert.Single(p.Status().Devices);
+        var fromString = p.LookupClient("192.0.2.8");
+        var fromMapped = p.LookupClient("::ffff:192.0.2.8");
+        var fromIp = p.LookupClient(IPAddress.Parse("192.0.2.8"));
+        var fromMappedIp = p.LookupClient(IPAddress.Parse("192.0.2.8").MapToIPv6());
+
+        Assert.Equal(expected, fromString);
+        Assert.Equal(expected, fromMapped);
+        Assert.Equal(expected, fromIp);
+        Assert.Equal(expected, fromMappedIp);
+        Assert.Equal("192.0.2.8", fromMapped.Address);
+        Assert.Equal(expected.SessionId!.Value, p.Lookup("192.0.2.8"));
+        Assert.Equal(expected.SessionId.Value, p.Lookup(IPAddress.Parse("192.0.2.8")));
+
+        var policy = p.SchedulePolicy(expected.SessionId.Value, 5, 10);
+        var scheduled = p.LookupClient("192.0.2.8");
+        Assert.Equal(expected.DeviceId, scheduled.DeviceId);
+        Assert.Equal(policy, scheduled.PolicyId);
+        Assert.Equal(5, scheduled.GraceSeconds);
+        Assert.Equal(0, scheduled.BlockSeconds);
+
+        now = 5000;
+        p.Tick();
+        Assert.Equal(1, (await Join(p, "a", "192.0.2.8")).Closed);
+        now = 15000;
+        await Join(p, "a", "192.0.2.8");
+        var rejoined = p.LookupClient("192.0.2.8");
+        Assert.Equal(expected.DeviceId, rejoined.DeviceId);
+        Assert.NotEqual(expected.SessionId, rejoined.SessionId);
+        Assert.Null(rejoined.PolicyId);
+        Assert.Equal(1, rejoined.RetryCloses);
+
+        Assert.Throws<ArgumentNullException>(() => p.LookupClient((IPAddress)null!));
+        Assert.Equal("invalid_argument", Assert.Throws<HotspotException>(() => p.LookupClient("192.0.2.010")).Code);
+        await Join(p, "b", "192.0.2.8");
+        Assert.Equal("no_unique_client", Assert.Throws<HotspotException>(() => p.LookupClient("192.0.2.8")).Code);
+        p.Stop();
+        Assert.Equal("closed", Assert.Throws<HotspotException>(() => p.LookupClient("192.0.2.8")).Code);
     }
 }

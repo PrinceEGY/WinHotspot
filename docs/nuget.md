@@ -60,13 +60,13 @@ static async Task<string> HostAsync(string secret, CancellationToken stop)
 }
 ```
 
-Capture `owner.Clients.Lookup(remoteAddress)` while the connection is current. Use its ID with `Disconnect`, `Block` or `Schedule`. An IP can be reassigned. A block closes handles reactively and cannot prevent association, guarantee capacity or replace application authentication. The software limit only controls admission of new handles. Turn off Windows Mobile Hotspot before starting a publisher.
+Capture `owner.Clients.LookupClient(remoteAddress)` (or `Lookup(remoteAddress)` when only the session ID is needed) while the connection is current. Use its `SessionId` with `Disconnect`, `Block` or `Schedule`. An IP can be reassigned. A block closes handles reactively and cannot prevent association, guarantee capacity or replace application authentication. The software limit only controls admission of new handles. Turn off Windows Mobile Hotspot before starting a publisher.
 
 Catch `HotspotException` for validation and policy failures. Inspect `Code` programmatically. Handle cancellation, timeouts and Windows exceptions separately. To stop by choice, cancel the owner's token or await `owner.DisposeAsync()` before awaiting `Termination`. Waiting for termination alone keeps a healthy owner running.
 
 ## Safe operations
 
-Lookup accepts canonical IPv4 and IPv4-mapped addresses. It fails if any admitted endpoint is unknown, membership changes or no unique current match exists. Skip the action on failure. A lookup cannot authenticate the caller. For delayed cancellation keep both IDs from the original decision.
+`LookupClient` and `Lookup` accept canonical IPv4 and IPv4-mapped addresses. They fail if any admitted endpoint is unknown, membership changes or no unique current match exists. `LookupClient` returns the full `ManagedClient` snapshot (`DeviceId`, `SessionId`, `Address`, `PolicyId`, `GraceSeconds`, `BlockSeconds`, `RetryCloses`) under the same stable check, avoiding a separate `Status()` call. Skip the action on failure. A lookup cannot authenticate the caller. Keep device and policy IDs for cancellation.
 
 ```csharp
 static (Guid DeviceId, Guid PolicyId)? ScheduleRelease(ManagedHotspot owner, string remoteAddress)
@@ -74,11 +74,10 @@ static (Guid DeviceId, Guid PolicyId)? ScheduleRelease(ManagedHotspot owner, str
     var clients = owner.Clients;
     try
     {
-        var session = clients.Lookup(remoteAddress);
-        var device = clients.Status().Devices.SingleOrDefault(d => d.SessionId == session);
-        if (device is null) return null; // The phone left during the lookup.
+        var client = clients.LookupClient(remoteAddress);
+        var session = client.SessionId!.Value;
         var policy = clients.SchedulePolicy(session, graceSeconds: 5, blockSeconds: 30);
-        return (device.DeviceId, policy);
+        return (client.DeviceId, policy);
     }
     catch (HotspotException e) when (e.Code is "no_unique_client" or "stale_session")
     {
