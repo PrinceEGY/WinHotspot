@@ -37,6 +37,12 @@ Expect a line ending in `Validation passed.` In your own Windows project, add a 
 
 `ManagedHotspot.Discover().ReportedMaxMobileApClients` is a nullable diagnostic hint from the system `netsh wlan show wirelesscapabilities` command. Run discovery off the UI thread. The probe waits up to three seconds and returns null for ambiguous, unsupported or unrecognized reports, including multiple Wi-Fi interfaces and localized field names. It runs only during explicit discovery. Leave `limit` null to allow automatic admission regardless of the reported value. Actual simultaneous capacity requires testing.
 
+## Read the AP interface
+
+After startup, call `owner.Clients.Status()` off the UI thread. `ApInterface?.State` can be `pending`, `ready`, `unknown` or `lost` while the publisher is running. When ready, use the current `HostAddress` and `ApInterface.Id`, `Ipv4Index`, `Ipv6Index` or scoped `LinkLocalAddress` as available. Refresh after network changes. A ready interface does not guarantee that a particular client sees the network or receives DNS settings.
+
+A `publisher_failed` exception with `Reason == "radio_unavailable"` indicates that Windows explicitly reported the radio unavailable.
+
 ## Offline Wi-Fi Direct
 
 This example starts a **live** publisher. Supply the passphrase from private input. The cancellation token controls the whole lifetime. The completion reason also reports an unexpected stop.
@@ -94,7 +100,7 @@ static (Guid DeviceId, Guid SessionId, Guid PolicyId)? ScheduleRelease(ManagedHo
 
 Keep the returned tuple with this publisher. Use `owner.Clients.ReschedulePolicy(sessionId, policyId, graceSeconds, blockSeconds)` to replace a pending schedule atomically. Supply the full desired cooldown and save the new policy ID. Invalid or stale replacements leave the existing timer alone. Duplicate schedules still return `scheduled`. To clear just that policy, use `owner.Clients.CancelPolicy(deviceId, policyId)`. An expired or replaced policy raises `stale_policy`. An evicted idle record returns `unknown_device`.
 
-Controller methods synchronize state internally. Endpoint reads and closes can call Windows synchronously. The change waiter coalesces notifications and wakes on connection changes, policy updates, cooldown expiry and owner stop. Compare active session IDs across snapshots to detect joins. Read fresh snapshots separately for timers and addresses.
+Controller methods synchronize state internally. Endpoint reads and closes can call Windows synchronously. The change waiter coalesces notifications and wakes on connection changes, policy updates, cooldown expiry and owner stop. Compare active session IDs across snapshots to detect joins. Read fresh snapshots separately for timers, addresses and interface changes.
 
 The string `Completion` remains available. Inspect `Termination` for cleanup errors and timeout status. The 10-second cleanup deadline can return `stop_failed` with outstanding work. Ownership is retained until that work drains, potentially until process exit. Use the CLI if your host must be able to terminate a wedged owner. A clean managed close cannot establish physical disassociation.
 

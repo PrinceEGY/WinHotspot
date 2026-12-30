@@ -57,7 +57,8 @@ internal sealed class WindowsPublisherBackend : IPublisherBackend
         if (args.Status is State.Aborted or State.Stopped)
         {
             halted.TrySetResult();
-            ended($"{args.Status} ({args.Error})");
+            ended(args.Error == WiFiDirectError.RadioNotAvailable
+                ? "radio_unavailable" : $"{args.Status} ({args.Error})");
         }
     }
 

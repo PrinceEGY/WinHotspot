@@ -76,15 +76,26 @@ Durations are integer seconds from 1 to 86400. For schedule and reschedule, omit
 
 ### Monitoring
 
-Most successful session replies contain a snapshot with `state`, `revision`, `limit`, `clientCount`, `hostAddress`, `connectionErrors`, `closeErrors` and `devices`. The exceptions are `lookup`, `wait` and `stop`. Older v1 binaries may omit new fields and return only `sessionId` from `lookup`.
+Most successful session replies contain a snapshot with `state`, `revision`, `limit`, `clientCount`, `hostAddress`, `apInterface`, `connectionErrors`, `closeErrors` and `devices`. The exceptions are `lookup`, `wait` and `stop`. Older v1 binaries may omit new fields and return only `sessionId` from `lookup`.
 
 Send `{"v":1,"op":"wait","afterRevision":0,"timeoutMs":5000}` with the last snapshot's revision in place of zero. Use a nonnegative 64-bit integer and a timeout of 1–30000 ms. A different revision returns immediately. A normal timeout returns `changed: false` and the current revision. Keep the transport deadline longer. The serialized pipe cannot handle another command, including `stop`, until this reply arrives. Choose a short wait when mutations need low latency. Simulation waits in real time and only `advance` moves the simulated clock.
 
-When `changed` is true, read `status` and compare its active session IDs with the previous set. Apply join policies only to new IDs. This avoids reapplying a cancelled policy to the same session. Several changes can coalesce and short-lived sessions can disappear between reads. Managed changes include joins, departures, limit changes, scheduled releases, retry closes and cooldown expiry. Refresh `status` separately for DHCP address changes or countdown display.
+When `changed` is true, read `status` and compare its active session IDs with the previous set. Apply join policies only to new IDs. This avoids reapplying a cancelled policy to the same session. Several changes can coalesce and short-lived sessions can disappear between reads. Managed changes include joins, departures, limit changes, scheduled releases, retry closes and cooldown expiry. Refresh `status` separately for DHCP and interface changes or countdown display.
 
 A device record contains `deviceId`, `sessionId`, `address`, `policyId`, `graceSeconds`, `blockSeconds` and `retryCloses`. Offline records with pending timers have null session and addresses. Retry counts measure close attempts and can reset after idle eviction. Stop returns the closed state and final error counts. Check actual connectivity separately.
 
-When no current endpoint is available, hostAddress is a best-effort hint based on a unique active Wi-Fi Direct interface IPv4 address. It may initially be null. Poll status until available and validate before binding a service. A connected client's local endpoint takes precedence. Startup rejects a pre-existing active Wi-Fi Direct IPv4 interface as busy.
+### AP interface
+
+A live snapshot can include `apInterface` independently of the publisher's `state`. Simulation and a closed controller have no interface observation. Check a fresh sample before binding or reusing a listener.
+
+| `apInterface.state` | Observation |
+|---|---|
+| `pending` | Waiting for a group owner or a preferred IPv4 address. |
+| `ready` | A group owner and usable local IPv4 address were observed. Check visibility and service reachability separately. |
+| `lost` | A previously identified owner is gone. Its address and metadata have been cleared. The caller decides how to recover. |
+| `unknown` | The query failed or available evidence is ambiguous. Recheck before acting. |
+
+`id` is the interface GUID. `ipv4Index` and `ipv6Index` are family-specific. `linkLocalAddress` includes the IPv6 scope when available. These fields can be null. A current local client endpoint takes precedence over a pre-client `hostAddress` hint. Only a unique group owner can supply a hint. A different GUID after loss needs corroboration from a current endpoint. Never cache an index across resets.
 
 ### Simulation
 
@@ -111,6 +122,8 @@ Pipe these lines to `session --simulate`. Only that mode accepts join (device st
 | `no_unique_client` or `stale_session` | Skip the mutation. Capture a fresh session only on a new client event. Never look up the historical IP again for the old action. |
 | `scheduled`, `stale_policy` or `unknown_device` | Refresh status for display. Cancel only a known matching policy. Never drop a failed policy condition to force success. |
 | `publisher_failed`, `timeout`, `operation_failed` or `cancelled` | Check the owner outcome, process exit and cleanup. Do not replay a mutation. After `stop_failed`, native cleanup can still be running. |
+| `publisher_failed` with `error.reason` equal to `radio_unavailable` | Windows explicitly reported [RadioNotAvailable](https://learn.microsoft.com/en-us/uwp/api/windows.devices.wifidirect.wifidirecterror). Check the radio and host policy. Other failures do not establish that Wi-Fi is off. |
+| Numeric IPv4 works but DNS or sign-in fails | The standalone Windows SharedAccess allocator can omit DHCP Option 6 (DNS servers). Inspect the client's lease. A gateway and `hostAddress` cannot confirm DNS provisioning. The group owner can also be absent from ICS enumeration, even when elevated. DNS advertisements, probe responses and redirects belong to the host application. |
 | Phone appears connected during a block | Retry closure is reactive. Check traffic independently and enforce authorization in your application. |
 | Numeric capacity is missing | A null or absent diagnostic leaves automatic admission available. See Discovery above. |
 

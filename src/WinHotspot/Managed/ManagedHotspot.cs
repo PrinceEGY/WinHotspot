@@ -26,13 +26,13 @@ public sealed class ManagedHotspot : IAsyncDisposable
     /// <summary>Final diagnostics, including whether cleanup finished within the shutdown deadline.</summary>
     public Task<HotspotTermination> Termination => termination.Task;
 
-    private ManagedHotspot(int? limit, IPublisherBackend backend, Func<string?>? hint,
+    private ManagedHotspot(int? limit, IPublisherBackend backend, DirectInterfaces? interfaces,
         TimeSpan shutdownTimeout, TimeSpan acquisitionTimeout)
     {
         this.backend = backend;
         this.shutdownTimeout = shutdownTimeout;
         this.acquisitionTimeout = acquisitionTimeout;
-        Clients = new(limit, () => Environment.TickCount64, hint, automaticTimers: true);
+        Clients = new(limit, () => Environment.TickCount64, interfaces, automaticTimers: true);
     }
 
     /// <summary>Check publisher API presence, visible conflicts and reported capacity without changing
@@ -77,14 +77,14 @@ public sealed class ManagedHotspot : IAsyncDisposable
         }
         catch { lease.Dispose(); throw; }
         return await StartCoreAsync(backend, lease, ssid, passphrase, limit, cancellationToken,
-            () => DirectPort.HostHint(WindowsWlan.Read(), ports)).ConfigureAwait(false);
+            new DirectInterfaces(WindowsWlan.Read, ports)).ConfigureAwait(false);
     }
 
     internal static async Task<ManagedHotspot> StartCoreAsync(IPublisherBackend backend, IDisposable lease,
-        string ssid, string passphrase, int? limit, CancellationToken token, Func<string?>? hint = null,
+        string ssid, string passphrase, int? limit, CancellationToken token, DirectInterfaces? interfaces = null,
         TimeSpan? shutdownTimeout = null, TimeSpan? acquisitionTimeout = null)
     {
-        var owner = new ManagedHotspot(limit, backend, hint, shutdownTimeout ?? TimeSpan.FromSeconds(10),
+        var owner = new ManagedHotspot(limit, backend, interfaces, shutdownTimeout ?? TimeSpan.FromSeconds(10),
             acquisitionTimeout ?? TimeSpan.FromSeconds(30));
         // Even a synchronous terminal callback must not race backend startup or token registration.
         var initialized = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -102,7 +102,10 @@ public sealed class ManagedHotspot : IAsyncDisposable
             await owner.ready.Task.WaitAsync(TimeSpan.FromSeconds(30), token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             if (owner.end.Task.IsCompleted)
-                throw new HotspotException("publisher_failed", await owner.end.Task.ConfigureAwait(false));
+            {
+                var reason = await owner.end.Task.ConfigureAwait(false);
+                throw PublisherFailure(reason);
+            }
             return owner;
         }
         catch
@@ -113,6 +116,10 @@ public sealed class ManagedHotspot : IAsyncDisposable
             throw;
         }
     }
+
+    internal static HotspotException PublisherFailure(string reason) => reason == "radio_unavailable"
+        ? new("publisher_failed", "Windows reports that the Wi-Fi Direct radio is unavailable.") { Reason = reason }
+        : new("publisher_failed", reason);
 
     private CancellationTokenRegistration registration;
 

@@ -65,7 +65,7 @@ internal sealed class Session(bool simulated, Stream? input = null)
     private static Exception OwnerStopped(string reason) =>
         reason == "cancelled"
             ? new OperationCanceledException("Operation cancelled.")
-            : new HotspotException("publisher_failed", reason);
+            : ManagedHotspot.PublisherFailure(reason);
 
     private async Task Stop()
     {
@@ -75,7 +75,7 @@ internal sealed class Session(bool simulated, Stream? input = null)
             owner = null;
             await current.DisposeAsync();
             var reason = await current.Completion;
-            if (reason is not ("disposed" or "cancelled")) throw new HotspotException("publisher_failed", reason);
+            if (reason is not ("disposed" or "cancelled")) throw ManagedHotspot.PublisherFailure(reason);
         }
         else controller?.Stop();
         links.Clear();

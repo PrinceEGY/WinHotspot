@@ -60,6 +60,21 @@ internal static class WindowsWlan
         }
     }
 
+    // One IP stack can be unavailable during reconfiguration. Keep the other
+    // family's index and the port's independently observed role and addresses.
+    internal static int? ReadIndex(Func<int?> read)
+    {
+        try
+        {
+            var index = read();
+            return index > 0 ? index : null;
+        }
+        catch (Exception e) when (e is NetworkInformationException or NotSupportedException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
     private static DirectPort ReadPort(IntPtr handle, NetworkInterface adapter)
     {
         var id = Guid.Parse(adapter.Id);
@@ -72,6 +87,11 @@ internal static class WindowsWlan
             .Select(a => a.Address).ToArray();
         var addresses = preferred.Where(a => a.AddressFamily == AddressFamily.InterNetwork)
             .Select(a => DirectLink.IPv4(a.ToString())).OfType<string>().Distinct().ToArray();
-        return new(id, role, connected, addresses);
+        if (role != WlanRole.GroupOwner || connected != true) return new(id, role, connected, addresses);
+
+        var v4 = adapter.Supports(NetworkInterfaceComponent.IPv4) ? ReadIndex(() => properties.GetIPv4Properties()?.Index) : null;
+        var v6 = adapter.Supports(NetworkInterfaceComponent.IPv6) ? ReadIndex(() => properties.GetIPv6Properties()?.Index) : null;
+        var local = preferred.Where(a => a.IsIPv6LinkLocal && a.ScopeId > 0 && a.ScopeId == v6).ToArray();
+        return new(id, role, connected, addresses, v4, v6, local is [var link] ? link.ToString() : null);
     }
 }

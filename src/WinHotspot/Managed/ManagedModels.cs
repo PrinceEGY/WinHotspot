@@ -50,6 +50,9 @@ public sealed record ManagedClient(Guid DeviceId, Guid? SessionId, string? Addre
 public sealed record ManagedStatus(string State, int? Limit, int ClientCount,
     IReadOnlyList<ManagedClient> Devices, int ConnectionErrors, int CloseErrors, string? HostAddress)
 {
+    /// <summary>Local group owner observation, independent of publisher state. Null in simulation or after stop.</summary>
+    public ManagedApInterface? ApInterface { get; init; }
+
     /// <summary>Publisher-local change counter for PeerController.WaitForChangeAsync.</summary>
     public long Revision { get; init; }
 }
@@ -60,3 +63,12 @@ public sealed record ManagedStatus(string State, int? Limit, int ClientCount,
 /// <param name="ConnectionErrors">Errors observed by the time shutdown reported its outcome.</param>
 /// <param name="CloseErrors">Failed handle closes observed by reporting time, even for an orderly stop.</param>
 public sealed record HotspotTermination(string Reason, bool TimedOut, int ConnectionErrors, int CloseErrors);
+
+/// <summary>A fresh, best-effort observation of the local Wi-Fi Direct group owner.</summary>
+/// <param name="State">pending, ready, lost or unknown. Ready only describes local IPv4 availability.</param>
+/// <param name="Id">Network interface GUID, if confidently associated with this publisher.</param>
+/// <param name="Ipv4Index">Current IPv4 interface index, if supported.</param>
+/// <param name="Ipv6Index">Current IPv6 interface index for scoped addresses, if supported.</param>
+/// <param name="LinkLocalAddress">Unique preferred IPv6 link-local address including its numeric scope.</param>
+public sealed record ManagedApInterface(string State, Guid? Id = null, int? Ipv4Index = null,
+    int? Ipv6Index = null, string? LinkLocalAddress = null);

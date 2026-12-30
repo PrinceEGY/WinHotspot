@@ -11,6 +11,14 @@ These are opt-in live tests. They can disconnect clients and change Windows sett
 
 The earlier single-phone Intel AC 3165 prototype observed successful retry closure and rejoin after expiry. Dropping a request alone was insufficient. The [two-phone results](compatibility.md#two-phone-transfer-test) cover a single adapter and driver. Actual slot recovery with another client and compatibility across adapters remain open. Automated checks still use fake handles and subprocess simulation.
 
+## Interface and peer diagnostics
+
+Before a phone joins, compare raw `status` with the Windows WLAN group-owner role, interface GUID, IP indexes and preferred addresses. Include an adapter whose station and owner have identical or localized descriptions. Check `capabilities` before, during and after hosting.
+
+If a phone joins, compare `lookup` and `status` for the same session. Test DNS provisioning separately from numeric IP connectivity.
+
+On a test machine reserved for reset testing, compare raw CLI, native group-owner state and application UI during a manual adapter reset. Check for `lost` after confirmed disappearance, `unknown` on denied queries, or a terminal publisher event. Confirm old indexes and addresses are cleared before accepting a replacement. Restore the original settings.
+
 ## Recording future runs
 
 For each device pair, record repetitions, transfer success, interruption duration, time from close request to lost connectivity, time to third-device admission, and whether the unaffected transfer completed. Record failures and retries separately. Test a desktop console, a desktop UI host and any intended packaged deployment. Include rapid reconnects, sleep/resume, simultaneous arrivals and shutdown with acquisitions pending.

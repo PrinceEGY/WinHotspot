@@ -6,7 +6,8 @@ using WinHotspot;
 
 internal sealed record Success(int V, bool Ok, object Data);
 internal sealed record Failure(int V, bool Ok, ErrorDetail Error);
-internal sealed record ErrorDetail(string Code, string Message, int Exit);
+internal sealed record ErrorDetail(string Code, string Message, int Exit,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason);
 internal sealed record WaitResult(long Revision, bool Changed);
 internal sealed record StopResult(string State, int ConnectionErrors, int CloseErrors);
 
@@ -56,7 +57,7 @@ internal static class CliOutput
         };
         var exit = CommandCatalog.ExitCode(code);
         if (UseJson) Console.WriteLine(JsonSerializer.Serialize(
-            new Failure(1, false, new ErrorDetail(code, message, exit)), Json.Failure));
+            new Failure(1, false, new ErrorDetail(code, message, exit, (e as HotspotException)?.Reason)), Json.Failure));
         else Console.Error.WriteLine($"{code}: {message}");
         return exit;
     }

@@ -118,6 +118,10 @@ Launch one `session` process. Send `start` over private stdin, flush each JSON l
 
 See the [v1 protocol](docs/protocol.md) for fields, error codes and migration. `describe` works offline. `capabilities --json` checks the publisher API and conflicts. It also reports Windows' Mobile AP client maximum in `reportedMaxMobileApClients` when available. In C# use `ManagedHotspot.Discover().ReportedMaxMobileApClients`. This nullable hint never changes the software limit or guarantees usable Wi-Fi Direct capacity.
 
+## Check the local interface
+
+Read `owner.Clients.Status().ApInterface` or the CLI snapshot's `apInterface` for local readiness, interface GUID, IPv4 and IPv6 indexes and scoped link-local address. These observations can be unavailable. A ready interface can still be invisible to a phone. See [interface states and troubleshooting](docs/protocol.md#ap-interface).
+
 ## Windows requirements and testing
 
 WinHotspot targets Windows build 19041 or later and requires a compatible Wi-Fi Direct adapter and driver. See [host permissions](docs/nuget.md). Windows gives Mobile Hotspot priority. Turn it off before hosting. WinHotspot checks for visible conflicts and never changes Windows tethering settings.

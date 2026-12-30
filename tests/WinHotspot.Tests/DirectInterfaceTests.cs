@@ -3,7 +3,7 @@ namespace WinHotspot.Tests;
 public class DirectInterfaceTests
 {
     private static readonly DirectPort Owner = new(Guid.NewGuid(), WlanRole.GroupOwner, true,
-        ["192.0.2.1"]);
+        ["192.0.2.1"], 7, 11, "fe80::1%11");
     private static readonly DirectPort Station = new(Guid.NewGuid(), WlanRole.ExtStation, true, ["198.51.100.1"]);
 
     [Fact]
@@ -18,9 +18,103 @@ public class DirectInterfaceTests
         Assert.Null(DirectPort.Conflict(null));
         Assert.Null(DirectPort.Conflict([Owner with { Connected = null }]));
         Assert.Null(DirectPort.Conflict([denied]));
-        Assert.Null(DirectPort.HostHint([client], []));
-        Assert.Equal("192.0.2.1", DirectPort.HostHint([Station, Owner], [Station]));
-        Assert.Null(DirectPort.HostHint([Owner, denied], []));
-        Assert.Null(DirectPort.HostHint([Owner, Owner with { Id = Guid.NewGuid() }], []));
+        var ports = new DirectInterfaces(() => [client], []);
+        Assert.Null(ports.Resolve(ports.Read(), []).Host);
+    }
+
+    [Fact]
+    public void DisconnectedPortsAreDistinctFromFailedQueries()
+    {
+        var idle = Owner with { Connected = false, Addresses = [] };
+        var idleClient = Station with { Role = WlanRole.DirectClient, Connected = false, Addresses = [] };
+        DirectPort[] ports = [idle, idleClient];
+        Assert.False(DirectPort.Conflict(ports));
+        var interfaces = new DirectInterfaces(() => ports, ports);
+        Assert.Equal(new ManagedApInterface("pending"), interfaces.Resolve(interfaces.Read(), []).Interface);
+
+        ports = [Owner, idleClient];
+        var ready = interfaces.Resolve(interfaces.Read(), []);
+        Assert.Equal("ready", ready.Interface.State);
+        Assert.Equal("192.0.2.1", ready.Host);
+
+        ports = [Owner with { Connected = null }];
+        Assert.Equal(new ManagedApInterface("unknown"), interfaces.Resolve(interfaces.Read(), []).Interface);
+        ports = [idle];
+        var lost = interfaces.Resolve(interfaces.Read(), []);
+        Assert.Equal(new ManagedApInterface("lost"), lost.Interface);
+        Assert.Null(lost.Host);
+    }
+
+    [Fact]
+    public void MultipleAddressesNeedACurrentEndpoint()
+    {
+        var port = Owner with { Addresses = ["192.0.2.1", "192.0.2.2"] };
+        var interfaces = new DirectInterfaces(() => [port], []);
+        var ambiguous = interfaces.Resolve(interfaces.Read(), []);
+        Assert.Equal("unknown", ambiguous.Interface.State);
+        Assert.Null(ambiguous.Host);
+        var ready = interfaces.Resolve(interfaces.Read(), ["192.0.2.2"]);
+        Assert.Equal("192.0.2.2", ready.Host);
+        Assert.Equal("ready", ready.Interface.State);
+    }
+
+    [Fact]
+    public void OptionalIndexesCanBeMissingIndependently()
+    {
+        Assert.Null(WindowsWlan.ReadIndex(() => throw new System.Net.NetworkInformation.NetworkInformationException()));
+        Assert.Null(WindowsWlan.ReadIndex(() => throw new UnauthorizedAccessException()));
+        Assert.Null(WindowsWlan.ReadIndex(() => null));
+        Assert.Null(WindowsWlan.ReadIndex(() => 0));
+        Assert.Null(WindowsWlan.ReadIndex(() => -1));
+        Assert.Equal(11, WindowsWlan.ReadIndex(() => 11));
+    }
+
+    [Fact]
+    public void MultipleOwnersNeedUniqueEndpointEvidence()
+    {
+        var other = Owner with { Id = Guid.NewGuid(), Addresses = ["203.0.113.1"] };
+        var interfaces = new DirectInterfaces(() => [Station, other, Owner], []);
+        var ambiguous = interfaces.Resolve(interfaces.Read(), []);
+        Assert.Null(ambiguous.Host);
+        Assert.Equal(new ManagedApInterface("unknown"), ambiguous.Interface);
+        var actual = interfaces.Resolve(interfaces.Read(), Owner.Addresses);
+        Assert.Equal(Owner.Id, actual.Interface.Id);
+        Assert.Equal("192.0.2.1", actual.Host);
+        var duplicate = new DirectInterfaces(() => [Owner, other with { Addresses = Owner.Addresses }], []);
+        var endpoint = duplicate.Resolve(duplicate.Read(), Owner.Addresses);
+        Assert.Equal("192.0.2.1", endpoint.Host);
+        Assert.Null(endpoint.Interface.Id);
+    }
+
+    [Fact]
+    public void PreexistingPortOrDeniedQueryDoesNotSupplyAnAddressHint()
+    {
+        var existing = new DirectInterfaces(() => [Owner], [Owner with { Addresses = [] }]);
+        Assert.Null(existing.Resolve(existing.Read(), []).Host);
+        var denied = new DirectInterfaces(() => [Owner, Station with { Role = null }], []);
+        Assert.Null(denied.Resolve(denied.Read(), []).Host);
+        var missingBaseline = new DirectInterfaces(() => [Owner], null);
+        Assert.Null(missingBaseline.Resolve(missingBaseline.Read(), []).Host);
+        Assert.Equal(Owner.Id, missingBaseline.Resolve(missingBaseline.Read(), Owner.Addresses).Interface.Id);
+        var unknown = new DirectInterfaces(() => null, []);
+        Assert.Equal("192.0.2.1", unknown.Resolve(unknown.Read(), Owner.Addresses).Host);
+    }
+
+    [Fact]
+    public void ReplacementRequiresConfirmationAndLateSampleCannotRestoreOldMetadata()
+    {
+        var current = Owner;
+        var interfaces = new DirectInterfaces(() => [current], []);
+        interfaces.Resolve(interfaces.Read(), []);
+        var late = interfaces.Read();
+        current = Owner with { Id = Guid.NewGuid(), Addresses = ["203.0.113.1"], Ipv4Index = 27 };
+        var lost = interfaces.Resolve(interfaces.Read(), []);
+        Assert.Equal(new ManagedApInterface("lost"), lost.Interface);
+        Assert.Null(lost.Host);
+        var replacement = interfaces.Resolve(interfaces.Read(), current.Addresses);
+        Assert.Equal(current.Id, replacement.Interface.Id);
+        Assert.Equal(27, replacement.Interface.Ipv4Index);
+        Assert.Null(interfaces.Resolve(late, Owner.Addresses).Host);
+        Assert.Equal("203.0.113.1", interfaces.Resolve(interfaces.Read(), []).Host);
     }
 }

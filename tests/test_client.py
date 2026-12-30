@@ -95,6 +95,7 @@ for raw in sys.stdin:
             "error": {
                 "code": "publisher_failed",
                 "message": "Simulated publisher stopped.",
+                "reason": "radio_unavailable",
                 "exit": 5,
             },
         })
@@ -316,6 +317,7 @@ class FakeChildClientTests(unittest.IsolatedAsyncioTestCase):
                 await client.status()
             self.assertEqual(ctx.exception.code, "publisher_failed")
             self.assertEqual(ctx.exception.exit_code, 5)
+            self.assertEqual(ctx.exception.reason, "radio_unavailable")
             self.assertFalse(client.is_running)
 
             recovered = await client.start("Demo", "fixture-only")

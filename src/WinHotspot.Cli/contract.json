@@ -83,7 +83,8 @@
         "error": {
           "code": "string",
           "message": "string",
-          "exit": "integer"
+          "exit": "integer",
+          "reason?": "radio_unavailable"
         }
       }
     },
@@ -103,7 +104,15 @@
         "devices": "device[]",
         "connectionErrors": "integer",
         "closeErrors": "integer",
-        "hostAddress": "ipv4|null"
+        "hostAddress": "ipv4|null",
+        "apInterface": "apInterface|null"
+      },
+      "apInterface": {
+        "state": "pending|ready|lost|unknown",
+        "id": "uuid|null",
+        "ipv4Index": "integer|null",
+        "ipv6Index": "integer|null",
+        "linkLocalAddress": "scoped-ipv6|null"
       },
       "device": {
         "deviceId": "uuid",

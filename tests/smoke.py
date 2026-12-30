@@ -113,6 +113,9 @@ assert contract["capabilities"]["blocking"] == "reactive"
 assert not contract["capabilities"]["internetSharing"]
 assert contract["capabilities"]["physicalCapacity"] == "unknown"
 assert contract["schemas"]["responses"]["capabilities"]["reportedMaxMobileApClients"] == "integer|null"
+responses = contract["schemas"]["responses"]
+assert responses["snapshot"]["apInterface"] == "apInterface|null"
+assert set(responses["apInterface"]) == {"state", "id", "ipv4Index", "ipv6Index", "linkLocalAddress"}
 assert contract["session"]["maxRequestBytes"] == MAX_REQUEST_BYTES
 assert set(contract["session"]["fields"]) == {
     "start", "status", "lookup", "wait", "disconnect", "block", "unblock", "schedule", "reschedule",
@@ -132,7 +135,7 @@ for code_name, exit_code in expected_errors.items():
     assert contract["errors"][code_name]["description"]
 assert set(contract["schemas"]["operations"]) == set(contract["session"]["fields"])
 assert set(contract["schemas"]["envelope"]) == {"request", "success", "error"}
-assert set(contract["schemas"]["responses"]) == {"capabilities", "snapshot", "device", "lookup", "wait", "stop"}
+assert set(contract["schemas"]["responses"]) == {"capabilities", "snapshot", "device", "lookup", "wait", "stop", "apInterface"}
 assert contract["constraints"]["maxRequestBytes"] == MAX_REQUEST_BYTES
 assert contract["constraints"]["afterRevision"] == {"min": 0}
 assert contract["constraints"]["waitTimeoutMs"] == {"min": 1, "max": 30000}
@@ -158,6 +161,7 @@ with SimSession() as demo:
     demo.call(secret, "invalid_argument")
     demo.call("status", "invalid_argument", **{secret: secret})
     started, joined, found, stopped = [demo.send(json.dumps(step)) for step in example]
+    assert started["apInterface"] is None and joined["apInterface"] is None
     assert set(found) == set(contract["schemas"]["responses"]["lookup"])
     assert found == joined["devices"][0]
     assert started["state"] == "running" and stopped["state"] == "closed"

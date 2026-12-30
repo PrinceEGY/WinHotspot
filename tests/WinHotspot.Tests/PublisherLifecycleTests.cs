@@ -71,6 +71,64 @@ public class PublisherLifecycleTests
     }
 
     [Fact]
+    public async Task RunningOwnerRefreshesInterfaceIndependentlyOfPublisherEvents()
+    {
+        var backend = new Backend();
+        var port = new DirectPort(Guid.NewGuid(), WlanRole.GroupOwner, true, [], 7, 11, "fe80::1%11");
+        DirectPort[]? ports = [];
+        await using var owner = await ManagedHotspot.StartCoreAsync(backend, backend.Lease, "test", "fixture-only",
+            null, CancellationToken.None, new DirectInterfaces(() => ports, []));
+        var clients = owner.Clients;
+        Assert.Equal("pending", clients.Status().ApInterface!.State);
+        ports = [port];
+        var pending = clients.Status();
+        Assert.Null(pending.HostAddress);
+        Assert.Equal(port.Id, pending.ApInterface!.Id);
+        Assert.Equal("pending", pending.ApInterface.State);
+        ports = [port with { Addresses = ["192.0.2.1"] }];
+        var ready = clients.Status();
+        Assert.Equal("192.0.2.1", ready.HostAddress);
+        Assert.Equal(new ManagedApInterface("ready", port.Id, 7, 11, "fe80::1%11"), ready.ApInterface);
+        ports = null;
+        Assert.Equal(new ManagedApInterface("unknown"), clients.Status().ApInterface);
+        ports = [];
+        var lost = clients.Status();
+        Assert.Equal("running", lost.State);
+        Assert.Equal(new ManagedApInterface("lost"), lost.ApInterface);
+        Assert.Null(lost.HostAddress);
+        Assert.Equal(ready.Revision, lost.Revision);
+        await owner.DisposeAsync();
+        Assert.Null(clients.Status().ApInterface);
+    }
+
+    [Fact]
+    public async Task RadioFailureWakesPendingWaitAndPreservesTheTerminalReason()
+    {
+        var backend = new Backend();
+        await using var owner = await backend.StartOwner();
+        var revision = owner.Clients.Status().Revision;
+        var waiting = owner.Clients.WaitForChangeAsync(revision);
+        Assert.False(waiting.IsCompleted);
+        backend.Ended("radio_unavailable");
+        Assert.True(await waiting.WaitAsync(Deadline) > revision);
+        Assert.True(owner.Clients.IsStopped);
+        var failure = ManagedHotspot.PublisherFailure(await owner.Completion.WaitAsync(Deadline));
+        Assert.Equal("publisher_failed", failure.Code);
+        Assert.Equal("radio_unavailable", failure.Reason);
+    }
+
+    [Fact]
+    public async Task RadioFailureIsDistinctFromGenericAbort()
+    {
+        var b = new Backend();
+        b.DuringStart = () => b.Ended("radio_unavailable");
+        var error = await Assert.ThrowsAsync<HotspotException>(() => b.StartOwner());
+        Assert.Equal("publisher_failed", error.Code);
+        Assert.Equal("radio_unavailable", error.Reason);
+        Assert.True(b.Disposed);
+    }
+
+    [Fact]
     public async Task StartupFailureAndCancellationReleaseLease()
     {
         var b = new Backend { DuringStart = () => throw new InvalidOperationException() };

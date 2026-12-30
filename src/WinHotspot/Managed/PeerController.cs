@@ -34,7 +34,7 @@ public sealed class PeerController
     private readonly object gate = new();
     private readonly Dictionary<string, Peer> peers = new(StringComparer.Ordinal);
     private readonly Func<long> clock;
-    private readonly Func<string?>? hostHint;
+    private readonly DirectInterfaces? interfaces;
     private int? limit;
     private bool stopped;
     private int errors, closeErrors;
@@ -118,10 +118,10 @@ public sealed class PeerController
         foreach (var entry in idle.Take(Math.Max(0, idle.Length - 192))) peers.Remove(entry.Key);
     }
 
-    internal PeerController(int? limit, Func<long> clock, Func<string?>? hostHint = null, bool automaticTimers = false)
+    internal PeerController(int? limit, Func<long> clock, DirectInterfaces? interfaces = null, bool automaticTimers = false)
     {
         this.clock = clock;
-        this.hostHint = hostHint;
+        this.interfaces = interfaces;
         SetLimit(limit);
         if (automaticTimers) timer = new Timer(OnTimer);
     }
@@ -601,15 +601,21 @@ public sealed class PeerController
         var addresses = snapshot.Endpoints.ToDictionary(e => e.Session, e => e.Address);
         var locals = snapshot.Endpoints.Select(e => e.Local).OfType<string>().Distinct().ToArray();
         var host = locals is [var local] ? local : null;
-        if (locals.Length == 0 && !Volatile.Read(ref stopped)) host = hostHint?.Invoke();
+        var scan = Volatile.Read(ref stopped) ? null : interfaces?.Read();
         Tick();
         lock (gate)
         {
             var now = clock();
             var devices = peers.Values.Where(p => p.Link != null || p.ReleaseAt != null || p.BlockUntil > now)
                 .Select(p => ToClient(p, p.Session is Guid id ? addresses.GetValueOrDefault(id) : null, now)).ToArray();
+            ManagedApInterface? ap = null;
+            if (!stopped && scan.HasValue)
+            {
+                if (snapshot.Version == membership) (host, ap) = interfaces!.Resolve(scan.Value, locals);
+                else ap = new("unknown");
+            }
             return new(stopped ? "closed" : "running", limit, Count, devices, errors, closeErrors,
-                stopped || snapshot.Version != membership ? null : host) { Revision = revision };
+                stopped || snapshot.Version != membership ? null : host) { Revision = revision, ApInterface = ap };
         }
     }
 

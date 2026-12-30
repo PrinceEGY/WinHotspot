@@ -32,7 +32,9 @@ class HotspotRequestError(HotspotError):
         code: str,
         message: str = "",
         exit_code: Optional[int] = None,
+        reason: Optional[str] = None,
     ) -> None:
+        self.reason = reason
         self.code = code
         self.message = message
         self.exit_code = exit_code
@@ -455,4 +457,5 @@ class WinHotspotClient:
         exit_code = err.get("exit")
         if not _is_int(exit_code):
             raise HotspotProtocolError("Expected an integer 'error.exit'.")
-        return None, HotspotRequestError(code=code, message=message, exit_code=exit_code)
+        reason = err.get("reason")
+        return None, HotspotRequestError(code, message, exit_code, reason if isinstance(reason, str) else None)
