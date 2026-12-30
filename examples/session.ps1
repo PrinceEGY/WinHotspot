@@ -27,9 +27,10 @@ function Invoke-HotspotRequest([hashtable]$Request) {
 $process = [Diagnostics.Process]::Start($info)
 try {
     $null = Invoke-HotspotRequest @{op='start'; ssid='OfflineDemo'; passphrase=$secret; limit=2}
-    if ($Live) { $null = Read-Host 'Connect a phone, then press Enter to list clients and stop' }
+    if ($Live) { $null = Read-Host 'Connect a phone, then press Enter to count clients and stop' }
     else { $null = Invoke-HotspotRequest @{op='join'; device='A'; address='192.0.2.2'} }
-    Invoke-HotspotRequest @{op='status'}
+    $snapshot = Invoke-HotspotRequest @{op='status'}
+    if ($Live) { $snapshot | Select-Object clientCount } else { $snapshot }
     $null = Invoke-HotspotRequest @{op='stop'}
 } finally {
     try {

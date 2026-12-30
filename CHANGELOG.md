@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.0
+
+- Change a scheduled disconnect in one operation with `ReschedulePolicy` or `reschedule`. A rejected replacement keeps the original deadline and cooldown. Pass the desired cooldown again when replacing a schedule. (#2)
+- Read the current client and its policy with `LookupClient` or a single CLI `lookup`. The v1 reply keeps the top-level `sessionId`. (#5)
+- Use `wait` to watch for peer and policy changes without repeatedly fetching every client. Cooldown expiry now wakes managed waiters. (#4)
+- Identify Wi-Fi Direct interfaces by WLAN role. Status reports the group owner's interface identifiers, scoped addresses and readiness separately from publisher state. Startup reports explicit radio failures when Windows provides them. (#3, #7, #9)
+- Inspect the group owner's operating channel and band when Windows provides enough information. The driver selects the channel. (#8)
+- Read an active peer's Wi-Fi Direct `macAddress` when available. This address can change between connections. (#6)
+
+The CLI protocol remains at v1. Use `describe` to check which operations an installed CLI supports. See [compatibility evidence](docs/compatibility.md#group-owner-discovery) for the limits of local readiness and live peer testing.
+
 ## 0.1.0
 
 First public release of the Windows library, standalone CLI and optional Python client. Host an offline Wi-Fi Direct network for ordinary Wi-Fi devices and manage connections from your application.

@@ -57,7 +57,8 @@ internal sealed class WindowsPublisherBackend : IPublisherBackend
         if (args.Status is State.Aborted or State.Stopped)
         {
             halted.TrySetResult();
-            ended($"{args.Status} ({args.Error})");
+            ended(args.Error == WiFiDirectError.RadioNotAvailable
+                ? "radio_unavailable" : $"{args.Status} ({args.Error})");
         }
     }
 
@@ -70,8 +71,9 @@ internal sealed class WindowsPublisherBackend : IPublisherBackend
         public async Task<ILink> AcquireAsync(CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
+            var information = request.DeviceInformation;
             var device = await WiFiDirectDevice.FromIdAsync(Id).AsTask(token).ConfigureAwait(false);
-            return new DirectLink(device ?? throw new InvalidOperationException());
+            return new DirectLink(device ?? throw new InvalidOperationException(), information);
         }
         public void Dispose() => request.Dispose();
     }

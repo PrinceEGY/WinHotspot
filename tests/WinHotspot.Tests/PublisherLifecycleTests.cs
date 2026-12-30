@@ -71,6 +71,68 @@ public class PublisherLifecycleTests
     }
 
     [Fact]
+    public async Task RunningOwnerRefreshesInterfaceIndependentlyOfPublisherEvents()
+    {
+        var backend = new Backend();
+        var port = new DirectPort(Guid.NewGuid(), WlanRole.GroupOwner, true, [], 7, 11, "fe80::1%11");
+        DirectPort[]? ports = [];
+        await using var owner = await ManagedHotspot.StartCoreAsync(backend, backend.Lease, "test", "fixture-only",
+            null, CancellationToken.None, new DirectInterfaces(() => ports, []));
+        var clients = owner.Clients;
+        Assert.Equal("pending", clients.Status().ApInterface!.State);
+        ports = [port];
+        var pending = clients.Status();
+        Assert.Null(pending.HostAddress);
+        Assert.Equal(port.Id, pending.ApInterface!.Id);
+        Assert.Equal("pending", pending.ApInterface.State);
+        ports = [port with { Addresses = ["192.0.2.1"], Channel = 36, FrequencyMHz = 5180 }];
+        var ready = clients.Status();
+        Assert.Equal("192.0.2.1", ready.HostAddress);
+        Assert.Equal(new ManagedApInterface("ready", port.Id, 7, 11, "fe80::1%11", 36, "5GHz"), ready.ApInterface);
+        ports = [ports[0] with { Channel = 149, FrequencyMHz = null }];
+        var moved = clients.Status();
+        Assert.Equal(149, moved.ApInterface!.Channel);
+        Assert.Null(moved.ApInterface.Band);
+        ports = null;
+        Assert.Equal(new ManagedApInterface("unknown"), clients.Status().ApInterface);
+        ports = [];
+        var lost = clients.Status();
+        Assert.Equal("running", lost.State);
+        Assert.Equal(new ManagedApInterface("lost"), lost.ApInterface);
+        Assert.Null(lost.HostAddress);
+        Assert.Equal(ready.Revision, lost.Revision);
+        await owner.DisposeAsync();
+        Assert.Null(clients.Status().ApInterface);
+    }
+
+    [Fact]
+    public async Task RadioFailureWakesPendingWaitAndPreservesTheTerminalReason()
+    {
+        var backend = new Backend();
+        await using var owner = await backend.StartOwner();
+        var revision = owner.Clients.Status().Revision;
+        var waiting = owner.Clients.WaitForChangeAsync(revision);
+        Assert.False(waiting.IsCompleted);
+        backend.Ended("radio_unavailable");
+        Assert.True(await waiting.WaitAsync(Deadline) > revision);
+        Assert.True(owner.Clients.IsStopped);
+        var failure = ManagedHotspot.PublisherFailure(await owner.Completion.WaitAsync(Deadline));
+        Assert.Equal("publisher_failed", failure.Code);
+        Assert.Equal("radio_unavailable", failure.Reason);
+    }
+
+    [Fact]
+    public async Task RadioFailureIsDistinctFromGenericAbort()
+    {
+        var b = new Backend();
+        b.DuringStart = () => b.Ended("radio_unavailable");
+        var error = await Assert.ThrowsAsync<HotspotException>(() => b.StartOwner());
+        Assert.Equal("publisher_failed", error.Code);
+        Assert.Equal("radio_unavailable", error.Reason);
+        Assert.True(b.Disposed);
+    }
+
+    [Fact]
     public async Task StartupFailureAndCancellationReleaseLease()
     {
         var b = new Backend { DuringStart = () => throw new InvalidOperationException() };
@@ -255,5 +317,50 @@ public class PublisherLifecycleTests
         await stop.WaitAsync(Deadline);
         Assert.Equal(1, first.Closes);
         Assert.Equal(1, second.Closes);
+    }
+
+    [Fact]
+    public async Task AutomaticTimerWakesWaitForChangeOnCooldownExpiryAndPreservesPendingRejection()
+    {
+        var b = new Backend();
+        await using var owner = await b.StartOwner();
+        var link = new Link();
+        await b.Requested(() => new Request(Task.FromResult<ILink>(link)));
+        owner.Clients.Block(owner.Clients.Lookup("192.0.2.1"), 1);
+        var blockedRev = owner.Clients.Status().Revision;
+
+        var source = new TaskCompletionSource<ILink>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var retry = owner.Clients.ConnectAsync("A", () => source.Task);
+
+        var nextRev = await owner.Clients.WaitForChangeAsync(blockedRev).WaitAsync(Deadline);
+        Assert.True(nextRev > blockedRev);
+        Assert.Empty(owner.Clients.Status().Devices);
+
+        var late = new Link();
+        source.SetResult(late);
+        await retry.WaitAsync(Deadline);
+        Assert.Equal(1, late.Closes);
+        Assert.Empty(owner.Clients.Status().Devices);
+    }
+
+    [Fact]
+    public async Task AutomaticTimerRearmsWhenRescheduleShortensDeadline()
+    {
+        var b = new Backend();
+        await using var owner = await b.StartOwner();
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var link = new Link { DuringClose = () => closed.TrySetResult() };
+        await b.Requested(() => new Request(Task.FromResult<ILink>(link)));
+        var sid = owner.Clients.Lookup("192.0.2.1");
+        var first = owner.Clients.SchedulePolicy(sid, 60);
+        var second = owner.Clients.ReschedulePolicy(sid, first, 1);
+        Assert.NotEqual(first, second);
+        var rev = owner.Clients.Status().Revision;
+
+        var nextRev = await owner.Clients.WaitForChangeAsync(rev).WaitAsync(Deadline);
+        Assert.True(nextRev > rev);
+        await closed.Task.WaitAsync(Deadline);
+        Assert.Equal(0, owner.Clients.Status().ClientCount);
+        Assert.Equal(1, link.Closes);
     }
 }

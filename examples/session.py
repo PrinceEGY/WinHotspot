@@ -20,7 +20,7 @@ async def demo(exe: Path = DEFAULT_EXECUTABLE, live: bool = False) -> None:
         if live:
             await asyncio.to_thread(
                 input,
-                "Connect a phone, then press Enter to list clients and stop. ",
+                "Connect a phone, then press Enter to count clients and stop. ",
             )
         else:
             address = "192.0.2.2"
@@ -29,7 +29,8 @@ async def demo(exe: Path = DEFAULT_EXECUTABLE, live: bool = False) -> None:
             await client.schedule(session["sessionId"], grace_seconds=5, block_seconds=30)
             await client.advance(5)
             await client.join("A", address)
-        print(await client.status())
+        snapshot = await client.status()
+        print({"clientCount": snapshot["clientCount"]} if live else snapshot)
         await client.stop()
 
 

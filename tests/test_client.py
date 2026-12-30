@@ -95,6 +95,7 @@ for raw in sys.stdin:
             "error": {
                 "code": "publisher_failed",
                 "message": "Simulated publisher stopped.",
+                "reason": "radio_unavailable",
                 "exit": 5,
             },
         })
@@ -154,6 +155,14 @@ for raw in sys.stdin:
             emit({"v": 1, "ok": False, "error": req["fields"]})
         elif kind == "extra_fields":
             emit({"v": 1, "ok": True, "data": {"state": "running"}, "futureField": 123})
+        continue
+
+    if mode == "echo_params":
+        if op == "wait" and req.get("afterRevision") == 999:
+            time.sleep(0.25)
+            emit({"v": 1, "ok": True, "data": {"revision": 999, "changed": False}})
+            continue
+        emit({"v": 1, "ok": True, "data": {"req": req}})
         continue
 
     if mode == "slow_serial":
@@ -308,6 +317,7 @@ class FakeChildClientTests(unittest.IsolatedAsyncioTestCase):
                 await client.status()
             self.assertEqual(ctx.exception.code, "publisher_failed")
             self.assertEqual(ctx.exception.exit_code, 5)
+            self.assertEqual(ctx.exception.reason, "radio_unavailable")
             self.assertFalse(client.is_running)
 
             recovered = await client.start("Demo", "fixture-only")
@@ -419,6 +429,34 @@ class FakeChildClientTests(unittest.IsolatedAsyncioTestCase):
                 await client.request("start", ssid="Demo", passphrase=secret, bad=object())
             self.assertNotIn(secret, str(ctx.exception))
 
+    async def test_reschedule_and_wait_request_payloads_and_wait_timeout_padding(self) -> None:
+        async with self._client("echo_params", request_timeout=0.1, close_timeout=0.2) as client:
+            r1 = await client.reschedule("sid-1", "pol-1", grace_seconds=10)
+            self.assertEqual(
+                r1["req"],
+                {"v": 1, "op": "reschedule", "sessionId": "sid-1", "policyId": "pol-1", "graceSeconds": 10},
+            )
+            r2 = await client.reschedule("sid-1", "pol-1", grace_seconds=10, block_seconds=30)
+            self.assertEqual(
+                r2["req"],
+                {
+                    "v": 1,
+                    "op": "reschedule",
+                    "sessionId": "sid-1",
+                    "policyId": "pol-1",
+                    "graceSeconds": 10,
+                    "blockSeconds": 30,
+                },
+            )
+            w1 = await client.wait(5, 250)
+            self.assertEqual(w1["req"], {"v": 1, "op": "wait", "afterRevision": 5, "timeoutMs": 250})
+            # Default transport timeout automatically accommodates valid wait timeout_ms.
+            w2 = await client.wait(999, 1000)
+            self.assertEqual(w2, {"revision": 999, "changed": False})
+            # Explicit timeout= still bounds the exchange.
+            with self.assertRaises(HotspotTimeoutError):
+                await client.wait(999, 1000, timeout=0.05)
+
 
 @unittest.skipUnless(DEFAULT_EXECUTABLE.is_file(), "Published CLI required")
 class ClientConstructionTests(unittest.TestCase):
@@ -440,6 +478,24 @@ class ClientConstructionTests(unittest.TestCase):
     f"Published CLI not found at {DEFAULT_EXECUTABLE}",
 )
 class SimulatedCliIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_rejected_reschedule_keeps_disconnect_and_cooldown(self) -> None:
+        async with WinHotspotClient(DEFAULT_EXECUTABLE, simulate=True) as client:
+            await client.start("Demo", "fixture-only")
+            await client.join("A", "192.0.2.2")
+            session = (await client.lookup("192.0.2.2"))["sessionId"]
+            scheduled = await client.schedule(session, grace_seconds=10, block_seconds=300)
+            policy = scheduled["devices"][0]["policyId"]
+            with self.assertRaises(HotspotRequestError) as rejected:
+                await client.reschedule(session, policy, grace_seconds=0)
+            self.assertEqual(rejected.exception.code, "invalid_argument")
+            after = await client.advance(11)
+            self.assertEqual(after["clientCount"], 0)
+            self.assertEqual(after["devices"][0]["policyId"], policy)
+            self.assertEqual(after["devices"][0]["blockSeconds"], 299)
+            retry = await client.join("A", "192.0.2.3")
+            self.assertEqual(retry["clientCount"], 0)
+            self.assertEqual(retry["devices"][0]["retryCloses"], 1)
+
     async def test_full_simulated_session_and_recoverable_errors(self) -> None:
         secret = "never-leak-this-fixture-secret"
         async with WinHotspotClient(DEFAULT_EXECUTABLE, simulate=True) as client:
@@ -459,11 +515,20 @@ class SimulatedCliIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(secret, json.dumps(started))
 
             address = "192.0.2.2"
-            await client.join("A", address)
+            joined = await client.join("A", address)
             session = await client.lookup(address)
+            self.assertEqual(session, joined["devices"][0])
             sid = session["sessionId"]
 
-            await client.schedule(sid, grace_seconds=5, block_seconds=30)
+            scheduled = await client.schedule(sid, grace_seconds=10, block_seconds=60)
+            pol1 = scheduled["devices"][0]["policyId"]
+            rescheduled = await client.reschedule(sid, pol1, grace_seconds=5, block_seconds=30)
+            pol2 = rescheduled["devices"][0]["policyId"]
+            self.assertNotEqual(pol1, pol2)
+            with self.assertRaises(HotspotRequestError) as stale_pol:
+                await client.reschedule(sid, pol1, grace_seconds=2)
+            self.assertEqual(stale_pol.exception.code, "stale_policy")
+
             await client.advance(5)
             await client.join("A", address)
 
@@ -477,6 +542,24 @@ class SimulatedCliIntegrationTests(unittest.IsolatedAsyncioTestCase):
             snapshot = await client.status()
             self.assertEqual(snapshot["devices"][0]["retryCloses"], 1)
             self.assertNotIn(secret, json.dumps(snapshot))
+
+            # Bounded wait times out cleanly while unchanged, then reports cooldown expiry.
+            blocked_rev = snapshot["revision"]
+            self.assertEqual(
+                await client.wait(blocked_rev, 20),
+                {"revision": blocked_rev, "changed": False},
+            )
+            expired = await client.advance(30)
+            self.assertEqual(expired["devices"], [])
+            waited = await client.wait(blocked_rev, 5000)
+            self.assertTrue(waited["changed"])
+            self.assertEqual(waited["revision"], expired["revision"])
+
+            # Diff active sessionIds to detect new joins across reconnects.
+            seen = {d["sessionId"] for d in expired["devices"] if d["sessionId"]}
+            rejoined = await client.join("A", address)
+            active = {d["sessionId"] for d in rejoined["devices"] if d["sessionId"]}
+            self.assertEqual(len(active - seen), 1)
 
             auto = await client.policy(None)
             self.assertIsNone(auto["limit"])

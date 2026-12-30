@@ -4,7 +4,7 @@ WinHotspot provides an application-owned offline Wi-Fi Direct access point for o
 
 ## Reference the library
 
-Once version 0.1.0 is available on NuGet, run `dotnet add package WinHotspot --version 0.1.0` in your Windows project. If you downloaded the package from [GitHub Releases](https://github.com/PrinceEGY/WinHotspot/releases), add its folder as a local NuGet source first.
+Once version 0.2.0 is available on NuGet, run `dotnet add package WinHotspot --version 0.2.0` in your Windows project. If you downloaded the package from [GitHub Releases](https://github.com/PrinceEGY/WinHotspot/releases), add its folder as a local NuGet source first.
 
 Use a Windows target such as `net8.0-windows10.0.19041.0` or `net10.0-windows10.0.26100.0`. For compatibility down to Windows build 19041, set the runtime floor separately from the compile-time Windows SDK.
 
@@ -37,6 +37,12 @@ Expect a line ending in `Validation passed.` In your own Windows project, add a 
 
 `ManagedHotspot.Discover().ReportedMaxMobileApClients` is a nullable diagnostic hint from the system `netsh wlan show wirelesscapabilities` command. Run discovery off the UI thread. The probe waits up to three seconds and returns null for ambiguous, unsupported or unrecognized reports, including multiple Wi-Fi interfaces and localized field names. It runs only during explicit discovery. Leave `limit` null to allow automatic admission regardless of the reported value. Actual simultaneous capacity requires testing.
 
+## Read the AP interface
+
+After startup, call `owner.Clients.Status()` off the UI thread. `ApInterface?.State` can be `pending`, `ready`, `unknown` or `lost` while the publisher is running. When ready, use the current `HostAddress` and `ApInterface.Id`, `Ipv4Index`, `Ipv6Index` or scoped `LinkLocalAddress` as available. Refresh after network changes. A ready interface does not guarantee that a particular client sees the network or receives DNS settings.
+
+`Channel` and `Band` are optional observations. `ManagedHotspot.Discover().BandSelectionSupported` is false. The driver chooses the channel. A `publisher_failed` exception with `Reason == "radio_unavailable"` indicates that Windows explicitly reported the radio unavailable.
+
 ## Offline Wi-Fi Direct
 
 This example starts a **live** publisher. Supply the passphrase from private input. The cancellation token controls the whole lifetime. The completion reason also reports an unexpected stop.
@@ -47,12 +53,18 @@ using WinHotspot;
 static async Task<string> HostAsync(string secret, CancellationToken stop)
 {
     await using var owner = await ManagedHotspot.StartAsync("OfflineDemo", secret, 2, stop);
+    var seenSessions = new HashSet<Guid>();
     while (true)
     {
         var state = owner.Clients.Status();
         if (state.State == "closed") break;
-        Console.WriteLine(state.ClientCount);
-        await owner.Clients.WaitForChangeAsync(state.Revision);
+        var current = state.Devices
+            .Where(d => d.SessionId.HasValue)
+            .ToDictionary(d => d.SessionId!.Value);
+        foreach (var joined in current.Keys.Except(seenSessions))
+            Console.WriteLine($"Joined session {joined} ({current[joined].Address ?? "pending DHCP"})");
+        seenSessions = current.Keys.ToHashSet();
+        await owner.Clients.WaitForChangeAsync(state.Revision, stop);
     }
     var result = await owner.Termination;
     Console.WriteLine($"Close errors {result.CloseErrors}, timed out {result.TimedOut}");
@@ -60,25 +72,24 @@ static async Task<string> HostAsync(string secret, CancellationToken stop)
 }
 ```
 
-Capture `owner.Clients.Lookup(remoteAddress)` while the connection is current. Use its ID with `Disconnect`, `Block` or `Schedule`. An IP can be reassigned. A block closes handles reactively and cannot prevent association, guarantee capacity or replace application authentication. The software limit only controls admission of new handles. Turn off Windows Mobile Hotspot before starting a publisher.
+Capture `owner.Clients.LookupClient(remoteAddress)` (or `Lookup(remoteAddress)` when only the session ID is needed) while the connection is current. Use its `SessionId` with `Disconnect`, `Block`, `Schedule` or `ReschedulePolicy`. An IP can be reassigned. A block closes handles reactively and cannot prevent association, guarantee capacity or replace application authentication. The software limit only controls admission of new handles. Turn off Windows Mobile Hotspot before starting a publisher.
 
 Catch `HotspotException` for validation and policy failures. Inspect `Code` programmatically. Handle cancellation, timeouts and Windows exceptions separately. To stop by choice, cancel the owner's token or await `owner.DisposeAsync()` before awaiting `Termination`. Waiting for termination alone keeps a healthy owner running.
 
 ## Safe operations
 
-Lookup accepts canonical IPv4 and IPv4-mapped addresses. It fails if any admitted endpoint is unknown, membership changes or no unique current match exists. Skip the action on failure. A lookup cannot authenticate the caller. For delayed cancellation keep both IDs from the original decision.
+`LookupClient` and `Lookup` accept canonical IPv4 and IPv4-mapped addresses. They fail if any admitted endpoint is unknown, membership changes or no unique current match exists. `LookupClient` returns the full `ManagedClient` snapshot (`DeviceId`, `SessionId`, `Address`, `MacAddress`, `PolicyId`, `GraceSeconds`, `BlockSeconds`, `RetryCloses`) under the same stable check, avoiding a separate `Status()` call. Skip the action on failure. A lookup cannot authenticate the caller. The optional `MacAddress` describes the current Wi-Fi Direct interface of the peer and can be randomized. Keep session and policy IDs for rescheduling, and device and policy IDs for cancellation.
 
 ```csharp
-static (Guid DeviceId, Guid PolicyId)? ScheduleRelease(ManagedHotspot owner, string remoteAddress)
+static (Guid DeviceId, Guid SessionId, Guid PolicyId)? ScheduleRelease(ManagedHotspot owner, string remoteAddress)
 {
     var clients = owner.Clients;
     try
     {
-        var session = clients.Lookup(remoteAddress);
-        var device = clients.Status().Devices.SingleOrDefault(d => d.SessionId == session);
-        if (device is null) return null; // The phone left during the lookup.
+        var client = clients.LookupClient(remoteAddress);
+        var session = client.SessionId!.Value;
         var policy = clients.SchedulePolicy(session, graceSeconds: 5, blockSeconds: 30);
-        return (device.DeviceId, policy);
+        return (client.DeviceId, session, policy);
     }
     catch (HotspotException e) when (e.Code is "no_unique_client" or "stale_session")
     {
@@ -87,9 +98,9 @@ static (Guid DeviceId, Guid PolicyId)? ScheduleRelease(ManagedHotspot owner, str
 }
 ```
 
-If the method returns a pair, save it with the same publisher. Later, use `owner.Clients.CancelPolicy(pair.DeviceId, pair.PolicyId)` to reverse just that decision. An expired or replaced policy raises `stale_policy`. An evicted idle record returns `unknown_device`. The older `Unblock(deviceId)` intentionally clears any active policy.
+Keep the returned tuple with this publisher. Use `owner.Clients.ReschedulePolicy(sessionId, policyId, graceSeconds, blockSeconds)` to replace a pending schedule atomically. Supply the full desired cooldown and save the new policy ID. Invalid or stale replacements leave the existing timer alone. Duplicate schedules still return `scheduled`. To clear just that policy, use `owner.Clients.CancelPolicy(deviceId, policyId)`. An expired or replaced policy raises `stale_policy`. An evicted idle record returns `unknown_device`.
 
-Controller methods synchronize state internally. Endpoint reads and closes can synchronously call Windows. Avoid using them on a latency-sensitive UI thread. The change waiter coalesces notifications and wakes on stop. Countdown changes, DHCP updates and passive block expiry require a fresh snapshot.
+Controller methods synchronize state internally. Endpoint reads and closes can call Windows synchronously. The change waiter coalesces notifications and wakes on connection changes, policy updates, cooldown expiry and owner stop. Compare active session IDs across snapshots to detect joins. Read fresh snapshots separately for timers, addresses and interface changes.
 
 The string `Completion` remains available. Inspect `Termination` for cleanup errors and timeout status. The 10-second cleanup deadline can return `stop_failed` with outstanding work. Ownership is retained until that work drains, potentially until process exit. Use the CLI if your host must be able to terminate a wedged owner. A clean managed close cannot establish physical disassociation.
 

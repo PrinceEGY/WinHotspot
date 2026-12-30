@@ -33,6 +33,7 @@
     "managed": "Offline Wi-Fi Direct legacy AP",
     "minimumWindowsBuild": 19041,
     "internetSharing": false,
+    "bandSelectionSupported": false,
     "blocking": "reactive",
     "physicalCapacity": "unknown",
     "clientLimit": "software",
@@ -58,7 +59,7 @@
     "stale_session": { "exit": 4, "description": "Connection sessionId is no longer active." },
     "stale_policy": { "exit": 4, "description": "Policy expired or was replaced." },
     "unknown_device": { "exit": 4, "description": "DeviceId is unknown in this session." },
-    "scheduled": { "exit": 4, "description": "Device already has a pending scheduled release; cancel it first." },
+    "scheduled": { "exit": 4, "description": "Device already has a pending release. Use reschedule with its policy ID." },
     "publisher_failed": { "exit": 5, "description": "Wi-Fi Direct publisher aborted, stopped unexpectedly or failed to stop." },
     "operation_failed": { "exit": 5, "description": "Unexpected backend failure." },
     "timeout": { "exit": 5, "description": "Operation timed out." },
@@ -83,7 +84,8 @@
         "error": {
           "code": "string",
           "message": "string",
-          "exit": "integer"
+          "exit": "integer",
+          "reason?": "radio_unavailable"
         }
       }
     },
@@ -93,6 +95,7 @@
         "managedPublisherApi": "boolean",
         "tetheringActive": "boolean|null",
         "directInterfaceActive": "boolean|null",
+        "bandSelectionSupported": "boolean",
         "reportedMaxMobileApClients": "integer|null"
       },
       "snapshot": {
@@ -103,19 +106,41 @@
         "devices": "device[]",
         "connectionErrors": "integer",
         "closeErrors": "integer",
-        "hostAddress": "ipv4|null"
+        "hostAddress": "ipv4|null",
+        "apInterface": "apInterface|null"
+      },
+      "apInterface": {
+        "state": "pending|ready|lost|unknown",
+        "id": "uuid|null",
+        "ipv4Index": "integer|null",
+        "ipv6Index": "integer|null",
+        "linkLocalAddress": "scoped-ipv6|null",
+        "channel": "integer|null",
+        "band": "2.4GHz|5GHz|6GHz|null"
       },
       "device": {
         "deviceId": "uuid",
         "policyId": "uuid|null",
         "sessionId": "uuid|null",
         "address": "ipv4|null",
+        "macAddress": "mac|null",
         "graceSeconds": "integer",
         "blockSeconds": "integer",
         "retryCloses": "integer"
       },
       "lookup": {
-        "sessionId": "uuid"
+        "deviceId": "uuid",
+        "policyId": "uuid|null",
+        "sessionId": "uuid",
+        "address": "ipv4",
+        "macAddress": "mac|null",
+        "graceSeconds": "integer",
+        "blockSeconds": "integer",
+        "retryCloses": "integer"
+      },
+      "wait": {
+        "revision": "integer",
+        "changed": "boolean"
       },
       "stop": {
         "state": "closed",
@@ -139,11 +164,19 @@
         "response": "snapshot"
       },
       "lookup": {
-        "summary": "Capture the current sessionId for a unique IPv4 address before starting delayed work.",
+        "summary": "Capture the current client snapshot and sessionId for a unique IPv4 address before starting delayed work.",
         "request": {
           "address": "ipv4"
         },
         "response": "lookup"
+      },
+      "wait": {
+        "summary": "Wait 1 to 30000 ms for a change since the last snapshot revision. Returns changed=false on timeout.",
+        "request": {
+          "afterRevision": "integer",
+          "timeoutMs": "integer"
+        },
+        "response": "wait"
       },
       "disconnect": {
         "summary": "Close this session once. A reconnect gets a new sessionId.",
@@ -172,6 +205,16 @@
         "summary": "Release after 1 to 86400 seconds of grace. Optional blockSeconds defaults to zero.",
         "request": {
           "sessionId": "uuid",
+          "graceSeconds": "integer",
+          "blockSeconds?": "integer"
+        },
+        "response": "snapshot"
+      },
+      "reschedule": {
+        "summary": "Atomically replace a pending schedule for the current session and matching policyId. Rotates policyId.",
+        "request": {
+          "sessionId": "uuid",
+          "policyId": "uuid",
           "graceSeconds": "integer",
           "blockSeconds?": "integer"
         },
@@ -255,6 +298,13 @@
       "max": 86400,
       "defaultValue": 0,
       "zeroMeaning": "disconnect only"
+    },
+    "afterRevision": {
+      "min": 0
+    },
+    "waitTimeoutMs": {
+      "min": 1,
+      "max": 30000
     },
     "address": {
       "format": "canonical dotted-quad IPv4 or ::ffff: followed by canonical IPv4",

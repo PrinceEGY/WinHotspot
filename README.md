@@ -98,7 +98,9 @@ static async Task HandleUploadAsync(ManagedHotspot owner, string remoteAddress, 
 }
 ```
 
-For delayed cancellation use `SchedulePolicy` or `BlockPolicy` to capture the exact policy ID, then call `CancelPolicy(deviceId, policyId)`. To monitor changes, use `WaitForChangeAsync(snapshot.Revision)` and read a fresh snapshot. See the [.NET guide](docs/nuget.md).
+Use `LookupClient` for the current session and timer details in one call. Save the ID returned by `SchedulePolicy` to change a pending release with `ReschedulePolicy(sessionId, policyId, ...)`. Save the new ID after a successful change. To cancel a schedule or cooldown, use `CancelPolicy(deviceId, policyId)`.
+
+Use `WaitForChangeAsync(snapshot.Revision)` or the CLI's bounded `wait` operation to monitor managed changes, including cooldown expiry. Compare active session IDs across snapshots to detect joins. See the [.NET guide](docs/nuget.md).
 
 ### Python, PowerShell, Node.js and other subprocess hosts
 
@@ -115,6 +117,10 @@ node examples/session.mjs $cli
 Launch one `session` process. Send `start` over private stdin, flush each JSON line and read one reply. Keep stdin open while hosting. Send `status` through the same pipe. Sending `stop` or closing stdin ends the AP. Keep passphrases out of command arguments and request logs.
 
 See the [v1 protocol](docs/protocol.md) for fields, error codes and migration. `describe` works offline. `capabilities --json` checks the publisher API and conflicts. It also reports Windows' Mobile AP client maximum in `reportedMaxMobileApClients` when available. In C# use `ManagedHotspot.Discover().ReportedMaxMobileApClients`. This nullable hint never changes the software limit or guarantees usable Wi-Fi Direct capacity.
+
+## Check the local interface
+
+Read `owner.Clients.Status().ApInterface` or the CLI snapshot's `apInterface` for local readiness, interface GUID, IPv4 and IPv6 indexes, scoped link-local address, channel and band. These observations can be unavailable. The driver selects the channel. A ready interface can still be invisible to a phone. See [interface states and troubleshooting](docs/protocol.md#ap-interface).
 
 ## Windows requirements and testing
 

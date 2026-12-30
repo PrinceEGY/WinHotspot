@@ -32,7 +32,9 @@ class HotspotRequestError(HotspotError):
         code: str,
         message: str = "",
         exit_code: Optional[int] = None,
+        reason: Optional[str] = None,
     ) -> None:
+        self.reason = reason
         self.code = code
         self.message = message
         self.exit_code = exit_code
@@ -275,8 +277,25 @@ class WinHotspotClient:
         return await self.request("status", timeout=timeout)
 
     async def lookup(self, address: str, *, timeout: Optional[float] = None) -> dict[str, Any]:
-        """Capture result['sessionId'] now. Never resolve an old IP for a delayed action."""
+        """Capture the current client and session ID. Never resolve an old IP for a delayed action."""
         return await self.request("lookup", timeout=timeout, address=address)
+
+    async def wait(
+        self,
+        after_revision: int,
+        timeout_ms: int,
+        *,
+        timeout: Optional[float] = None,
+    ) -> dict[str, Any]:
+        """Wait up to timeout_ms for a managed change. Other requests queue behind this one."""
+        if timeout is None and _is_int(timeout_ms) and timeout_ms > 0:
+            timeout = max(self._request_timeout, min(timeout_ms, 30000) / 1000.0 + 15.0)
+        return await self.request(
+            "wait",
+            timeout=timeout,
+            afterRevision=after_revision,
+            timeoutMs=timeout_ms,
+        )
 
     async def disconnect(self, session_id: str, *, timeout: Optional[float] = None) -> dict[str, Any]:
         """Close the captured session once. A phone may rejoin immediately."""
@@ -308,6 +327,25 @@ class WinHotspotClient:
         if block_seconds is not None:
             params["blockSeconds"] = block_seconds
         return await self.request("schedule", timeout=timeout, **params)
+
+    async def reschedule(
+        self,
+        session_id: str,
+        policy_id: str,
+        grace_seconds: int,
+        block_seconds: Optional[int] = None,
+        *,
+        timeout: Optional[float] = None,
+    ) -> dict[str, Any]:
+        """Atomically replace a pending schedule for this session and policy ID."""
+        params: dict[str, Any] = {
+            "sessionId": session_id,
+            "policyId": policy_id,
+            "graceSeconds": grace_seconds,
+        }
+        if block_seconds is not None:
+            params["blockSeconds"] = block_seconds
+        return await self.request("reschedule", timeout=timeout, **params)
 
     async def cancel(
         self, device_id: str, policy_id: Optional[str] = None, *, timeout: Optional[float] = None
@@ -419,4 +457,5 @@ class WinHotspotClient:
         exit_code = err.get("exit")
         if not _is_int(exit_code):
             raise HotspotProtocolError("Expected an integer 'error.exit'.")
-        return None, HotspotRequestError(code=code, message=message, exit_code=exit_code)
+        reason = err.get("reason")
+        return None, HotspotRequestError(code, message, exit_code, reason if isinstance(reason, str) else None)

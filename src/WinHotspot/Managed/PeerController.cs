@@ -16,7 +16,9 @@ public sealed class PeerController
         internal Guid? PolicyId;
         internal long? ReleaseAt;
         internal int Duration;
-        internal long BlockUntil;
+        internal long? BlockUntil;
+        // Explicit cancellation lifts an in-flight rejection. Timer expiry does not.
+        internal long UnblockGeneration;
         internal int Retries;
         internal long Generation;
         internal int Pending;
@@ -32,7 +34,7 @@ public sealed class PeerController
     private readonly object gate = new();
     private readonly Dictionary<string, Peer> peers = new(StringComparer.Ordinal);
     private readonly Func<long> clock;
-    private readonly Func<string?>? hostHint;
+    private readonly DirectInterfaces? interfaces;
     private int? limit;
     private bool stopped;
     private int errors, closeErrors;
@@ -47,13 +49,14 @@ public sealed class PeerController
         changed = null;
     }
 
-    /// <summary>Wait for a managed connection or policy change since a snapshot, then refresh Status.
-    /// Does not signal DHCP changes, countdown ticks or passive cooldown expiry. Returns immediately on stop.</summary>
-    /// <param name="afterRevision">The <see cref="ManagedStatus.Revision"/> from the last snapshot.</param>
+    /// <summary>Wait for a managed connection, policy or cooldown-expiry change since a snapshot, then refresh Status.
+    /// Does not signal DHCP changes or per-second countdown ticks. Returns immediately on stop.</summary>
+    /// <param name="afterRevision">The nonnegative <see cref="ManagedStatus.Revision"/> from the last snapshot.</param>
     /// <param name="cancellationToken">Cancels this wait only. The publisher keeps running.</param>
     /// <returns>The current revision. Changes can be coalesced. Stop waiting when the snapshot state is closed.</returns>
     public Task<long> WaitForChangeAsync(long afterRevision, CancellationToken cancellationToken = default)
     {
+        Tick();
         lock (gate)
         {
             if (stopped || afterRevision != revision) return Task.FromResult(revision);
@@ -61,6 +64,15 @@ public sealed class PeerController
             return changed.Task.WaitAsync(cancellationToken);
         }
     }
+
+    // The wait timeout can race the automatic timer callback at a policy deadline.
+    internal long RefreshRevision()
+    {
+        Tick();
+        lock (gate) return revision;
+    }
+
+    internal bool IsStopped { get { lock (gate) return stopped; } }
 
     private int pending, nativeWork;
     private readonly TaskCompletionSource drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -79,7 +91,8 @@ public sealed class PeerController
     private void Arm()
     {
         if (timer == null || timerRunning || stopped) return;
-        var next = peers.Values.Min(p => p.ReleaseAt);
+        // Grace and cooldown are mutually exclusive phases of one policy.
+        var next = peers.Values.Min(p => p.ReleaseAt ?? p.BlockUntil);
         timer.Change(next.HasValue ? Math.Max(0, next.Value - clock()) : Timeout.Infinite, Timeout.Infinite);
     }
 
@@ -97,18 +110,18 @@ public sealed class PeerController
     internal int RetainedCount { get { lock (gate) return peers.Count; } }
 
     // History is only a convenience. Never evict a live policy, close, or queued acquisition.
-    private void TrimHistory(long now)
+    private void TrimHistory()
     {
         if (peers.Count < 256) return;
-        var idle = peers.Where(e => e.Value is { Link: null, ReleaseAt: null, Pending: 0, Closing: null }
-            && e.Value.BlockUntil <= now).OrderBy(e => e.Value.LastSeen).ToArray();
+        var idle = peers.Where(e => e.Value is { Link: null, ReleaseAt: null, BlockUntil: null, Pending: 0, Closing: null })
+            .OrderBy(e => e.Value.LastSeen).ToArray();
         foreach (var entry in idle.Take(Math.Max(0, idle.Length - 192))) peers.Remove(entry.Key);
     }
 
-    internal PeerController(int? limit, Func<long> clock, Func<string?>? hostHint = null, bool automaticTimers = false)
+    internal PeerController(int? limit, Func<long> clock, DirectInterfaces? interfaces = null, bool automaticTimers = false)
     {
         this.clock = clock;
-        this.hostHint = hostHint;
+        this.interfaces = interfaces;
         SetLimit(limit);
         if (automaticTimers) timer = new Timer(OnTimer);
     }
@@ -194,7 +207,7 @@ public sealed class PeerController
             if (pending >= 256) { Error(); return; }
             if (!peers.TryGetValue(id, out peer!))
             {
-                TrimHistory(clock());
+                TrimHistory();
                 peers.Add(id, peer = new(DeviceId(id)));
             }
             if (peer.Pending >= 16) { Error(); return; }
@@ -235,10 +248,12 @@ public sealed class PeerController
             if (closing != null) await closing.ConfigureAwait(false);
             Tick();
             bool reject;
+            long unblockGen;
             lock (gate)
             {
                 if (stopped || peer.Link != null) return;
                 reject = peer.BlockUntil > clock();
+                unblockGen = peer.UnblockGeneration;
                 // Never start a stale acquisition against a newly eligible connection.
                 if (!reject && (blockedAtArrival || peer.Generation != generation)) return;
             }
@@ -247,7 +262,7 @@ public sealed class PeerController
             Tick();
             bool Denied()
             {
-                if ((reject && peer.BlockUntil != 0) || peer.BlockUntil > clock())
+                if ((reject && peer.UnblockGeneration == unblockGen) || peer.BlockUntil > clock())
                 {
                     peer.Retries++;
                     Changed();
@@ -325,7 +340,21 @@ public sealed class PeerController
     /// <returns>The session ID to capture before starting delayed work.</returns>
     /// <exception cref="ArgumentNullException">The address is null.</exception>
     /// <exception cref="HotspotException">The address is unsupported, lookup is inconclusive or the controller has closed.</exception>
-    public Guid Lookup(IPAddress address)
+    public Guid Lookup(IPAddress address) => LookupClient(address).SessionId!.Value;
+
+    /// <summary>Resolve a unique active address and return the client's current snapshot fields.</summary>
+    /// <param name="address">Current canonical IPv4 address, optionally prefixed with <c>::ffff:</c>.</param>
+    /// <returns>The matched client with its current <see cref="ManagedClient.SessionId"/>, <see cref="ManagedClient.DeviceId"/> and policy state.</returns>
+    /// <exception cref="HotspotException">Check <see cref="HotspotException.Code"/> for invalid_argument,
+    /// no_unique_client or closed. Skip the mutation when the address cannot be correlated safely.</exception>
+    public ManagedClient LookupClient(string address) => LookupClient(ParseAddress(address));
+
+    /// <summary>Resolve a current IPv4 endpoint to its client record. Fails closed during membership changes or incomplete DHCP.</summary>
+    /// <param name="address">Current IPv4 or IPv4-mapped peer address from the application connection.</param>
+    /// <returns>The matched client with a non-null <see cref="ManagedClient.SessionId"/> and canonical IPv4 <see cref="ManagedClient.Address"/>.</returns>
+    /// <exception cref="ArgumentNullException">The address is null.</exception>
+    /// <exception cref="HotspotException">The address is unsupported, lookup is inconclusive or the controller has closed.</exception>
+    public ManagedClient LookupClient(IPAddress address)
     {
         ArgumentNullException.ThrowIfNull(address);
         var target = ParseAddress(address.ToString()).ToString();
@@ -337,10 +366,13 @@ public sealed class PeerController
         if (matches.Length == 1 && snapshot.Endpoints.All(e => e.Address != null) &&
             snapshot.Endpoints.All(e => Read(e.Link) == (e.Address, e.Local)))
         {
+            Tick();
             lock (gate)
             {
                 Check();
-                if (membership == snapshot.Version) return matches[0].Session;
+                if (membership == snapshot.Version &&
+                    peers.Values.FirstOrDefault(p => p.Session == matches[0].Session) is { } peer)
+                    return ToClient(peer, target, clock());
             }
         }
         lock (gate) Check();
@@ -382,7 +414,7 @@ public sealed class PeerController
             p.Generation++;
             p.PolicyId = seconds == 0 ? null : policyId;
             p.ReleaseAt = null;
-            p.BlockUntil = clock() + seconds * 1000L;
+            p.BlockUntil = seconds == 0 ? null : clock() + seconds * 1000L;
             link = Detach(p);
             Arm();
         }
@@ -404,7 +436,21 @@ public sealed class PeerController
     /// <param name="blockSeconds">Reactive cooldown after release from 0 to 86400 seconds.</param>
     /// <returns>The policy ID for <see cref="CancelPolicy"/>.</returns>
     /// <exception cref="HotspotException">Invalid duration, stale session, existing schedule or closed controller.</exception>
-    public Guid SchedulePolicy(Guid sessionId, int graceSeconds, int blockSeconds = 0)
+    public Guid SchedulePolicy(Guid sessionId, int graceSeconds, int blockSeconds = 0) =>
+        SetSchedule(sessionId, null, graceSeconds, blockSeconds);
+
+    /// <summary>Atomically replace a pending scheduled release for the current session and matching policy ID.
+    /// Rotates the policy ID and leaves the existing timer untouched on any validation or staleness error.</summary>
+    /// <param name="sessionId">Active connection ID.</param>
+    /// <param name="policyId">Current pending schedule policy ID from <see cref="SchedulePolicy"/> or a prior reschedule.</param>
+    /// <param name="graceSeconds">New delay before release from 1 to 86400 seconds.</param>
+    /// <param name="blockSeconds">New reactive cooldown after release from 0 to 86400 seconds.</param>
+    /// <returns>The rotated policy ID for subsequent <see cref="ReschedulePolicy"/> or <see cref="CancelPolicy"/> calls.</returns>
+    /// <exception cref="HotspotException">Invalid duration, stale session, stale or missing pending policy, or closed controller.</exception>
+    public Guid ReschedulePolicy(Guid sessionId, Guid policyId, int graceSeconds, int blockSeconds = 0) =>
+        SetSchedule(sessionId, policyId, graceSeconds, blockSeconds);
+
+    private Guid SetSchedule(Guid sessionId, Guid? expected, int graceSeconds, int blockSeconds)
     {
         Duration(graceSeconds);
         if (blockSeconds != 0) Duration(blockSeconds);
@@ -412,10 +458,14 @@ public sealed class PeerController
         lock (gate)
         {
             var p = Session(sessionId);
-            if (p.ReleaseAt != null) throw new HotspotException("scheduled", "Cancel the current schedule first.");
-            p.ReleaseAt = clock() + graceSeconds * 1000L;
-            p.Duration = blockSeconds;
+            var now = clock();
+            if (expected == null && p.ReleaseAt != null)
+                throw new HotspotException("scheduled", "Use reschedule with the current policy ID.");
+            if (expected != null && (p.ReleaseAt is not long due || due <= now || p.PolicyId != expected))
+                throw new HotspotException("stale_policy", "Policy is no longer active.");
             p.PolicyId = Guid.NewGuid();
+            p.ReleaseAt = now + graceSeconds * 1000L;
+            p.Duration = blockSeconds;
             Changed();
             Arm();
             return p.PolicyId.Value;
@@ -429,7 +479,7 @@ public sealed class PeerController
 
     /// <summary>Cancel only the specified active policy. An expired or replaced policy raises stale_policy.</summary>
     /// <param name="deviceId">Device ID from the same publisher, even if the device has since left.</param>
-    /// <param name="policyId">Value returned by <see cref="BlockPolicy"/> or <see cref="SchedulePolicy"/>.</param>
+    /// <param name="policyId">Value returned by <see cref="BlockPolicy"/>, <see cref="SchedulePolicy"/> or <see cref="ReschedulePolicy"/>.</param>
     /// <exception cref="HotspotException">The policy is stale, the device is unknown or the controller has closed.</exception>
     public void CancelPolicy(Guid deviceId, Guid policyId) => ClearPolicy(deviceId, policyId);
 
@@ -441,11 +491,12 @@ public sealed class PeerController
             Check();
             var p = peers.Values.FirstOrDefault(p => p.Id == deviceId)
                 ?? throw new HotspotException("unknown_device", "Device is unknown in this run.");
-            if (expected.HasValue && (p.PolicyId != expected || (p.ReleaseAt == null && p.BlockUntil <= clock())))
+            if (expected.HasValue && (p.PolicyId != expected || (p.ReleaseAt == null && !(p.BlockUntil > clock()))))
                 throw new HotspotException("stale_policy", "Policy is no longer active.");
             p.PolicyId = null;
             p.ReleaseAt = null;
-            p.BlockUntil = 0;
+            p.BlockUntil = null;
+            p.UnblockGeneration++;
             Changed();
             Arm();
         }
@@ -458,15 +509,28 @@ public sealed class PeerController
         {
             if (stopped) return;
             var now = clock();
+            bool anyChanged = false;
             foreach (var p in peers.Values)
             {
-                if (p.ReleaseAt is not long due || due > now) continue;
-                p.ReleaseAt = null;
-                p.BlockUntil = due + p.Duration * 1000L;
-                p.Generation++;
-                if (Detach(p) is { } link) (expired ??= []).Add((p, link));
-                else Changed();
+                if (p.ReleaseAt is long due && due <= now)
+                {
+                    p.ReleaseAt = null;
+                    var until = due + p.Duration * 1000L;
+                    p.BlockUntil = until > now ? until : null;
+                    if (p.BlockUntil == null) p.PolicyId = null;
+                    p.Generation++;
+                    if (Detach(p) is { } link) (expired ??= []).Add((p, link));
+                    else anyChanged = true;
+                }
+                else if (p.BlockUntil <= now)
+                {
+                    p.BlockUntil = null;
+                    p.PolicyId = null;
+                    anyChanged = true;
+                }
             }
+            if (anyChanged) Changed();
+            if (expired != null || anyChanged) Arm();
         }
         if (expired != null) CloseAll(expired);
     }
@@ -517,6 +581,17 @@ public sealed class PeerController
         return (version, current);
     }
 
+    private static ManagedClient ToClient(Peer p, string? address, long now)
+    {
+        int Remaining(long? at) => (int)(Math.Max(0, (at ?? 0) - now + 999) / 1000);
+        return new(p.Id, p.Session, address, Remaining(p.ReleaseAt),
+            Remaining(p.BlockUntil), p.Retries)
+        {
+            MacAddress = p.Link?.MacAddress,
+            PolicyId = p.ReleaseAt != null || p.BlockUntil > now ? p.PolicyId : null
+        };
+    }
+
     /// <summary>Refresh addresses and report current connections, pending policies and close errors.</summary>
     /// <returns>A point-in-time snapshot. Use its revision with <see cref="WaitForChangeAsync"/>.</returns>
     /// <remarks>Processes due releases and can synchronously read native endpoints. Run off the UI thread.</remarks>
@@ -527,21 +602,21 @@ public sealed class PeerController
         var addresses = snapshot.Endpoints.ToDictionary(e => e.Session, e => e.Address);
         var locals = snapshot.Endpoints.Select(e => e.Local).OfType<string>().Distinct().ToArray();
         var host = locals is [var local] ? local : null;
-        if (locals.Length == 0 && !Volatile.Read(ref stopped)) host = hostHint?.Invoke();
+        var scan = Volatile.Read(ref stopped) ? null : interfaces?.Read();
         Tick();
         lock (gate)
         {
             var now = clock();
-            int Remaining(long? at) => (int)(Math.Max(0, (at ?? 0) - now + 999) / 1000);
             var devices = peers.Values.Where(p => p.Link != null || p.ReleaseAt != null || p.BlockUntil > now)
-                .Select(p => new ManagedClient(p.Id, p.Session,
-                    p.Session is Guid id ? addresses.GetValueOrDefault(id) : null, Remaining(p.ReleaseAt),
-                    Remaining(p.BlockUntil), p.Retries)
-                {
-                    PolicyId = p.ReleaseAt != null || p.BlockUntil > now ? p.PolicyId : null
-                }).ToArray();
+                .Select(p => ToClient(p, p.Session is Guid id ? addresses.GetValueOrDefault(id) : null, now)).ToArray();
+            ManagedApInterface? ap = null;
+            if (!stopped && scan.HasValue)
+            {
+                if (snapshot.Version == membership) (host, ap) = interfaces!.Resolve(scan.Value, locals);
+                else ap = new("unknown");
+            }
             return new(stopped ? "closed" : "running", limit, Count, devices, errors, closeErrors,
-                stopped || snapshot.Version != membership ? null : host) { Revision = revision };
+                stopped || snapshot.Version != membership ? null : host) { Revision = revision, ApInterface = ap };
         }
     }
 
