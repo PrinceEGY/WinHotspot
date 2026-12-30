@@ -1,6 +1,3 @@
-using System.Net.NetworkInformation;
-using System.Net.Sockets;
-
 namespace WinHotspot;
 
 /// <summary>A process-owned, autonomous Wi-Fi Direct legacy AP. Await disposal before starting another publisher.</summary>
@@ -41,31 +38,16 @@ public sealed class ManagedHotspot : IAsyncDisposable
     /// <summary>Check publisher API presence, visible conflicts and reported capacity without changing
     /// a network. The optional netsh probe can take several seconds. Call off the UI thread.</summary>
     public static ManagedCapabilities Discover() =>
-        ProbeStartup() with { ReportedMaxMobileApClients = CapacityProbe.Read() };
+        ProbeStartup(out _) with { ReportedMaxMobileApClients = CapacityProbe.Read() };
 
-    private static ManagedCapabilities ProbeStartup()
+    private static ManagedCapabilities ProbeStartup(out DirectPort[]? ports)
     {
         Guard.Windows();
+        ports = WindowsWlan.Read();
         return new(Environment.OSVersion.Version.ToString(),
             Windows.Foundation.Metadata.ApiInformation.IsTypePresent(
                 "Windows.Devices.WiFiDirect.WiFiDirectAdvertisementPublisher"),
-            ConflictProbe.TetheringActive(), DirectAddresses() is { } addresses ? addresses.Length > 0 : null);
-    }
-
-    // Optional pre-client hint. A real local endpoint takes precedence once a client arrives.
-    private static string[]? DirectAddresses()
-    {
-        try
-        {
-            return NetworkInterface.GetAllNetworkInterfaces()
-                .Where(n => n.OperationalStatus == OperationalStatus.Up &&
-                    n.Description.Contains("Wi-Fi Direct", StringComparison.OrdinalIgnoreCase))
-                .SelectMany(n => n.GetIPProperties().UnicastAddresses)
-                .Where(a => a.Address.AddressFamily == AddressFamily.InterNetwork)
-                .Select(a => a.Address.ToString()).Where(a => !a.StartsWith("169.254.", StringComparison.Ordinal))
-                .Distinct().ToArray();
-        }
-        catch (NetworkInformationException) { return null; }
+            ConflictProbe.TetheringActive(), DirectPort.Conflict(ports));
     }
 
     /// <summary>Start a live offline Wi-Fi Direct access point and wait for the publisher to start.</summary>
@@ -87,14 +69,15 @@ public sealed class ManagedHotspot : IAsyncDisposable
         cancellationToken.ThrowIfCancellationRequested();
         var lease = Guard.Acquire();
         WindowsPublisherBackend backend;
+        DirectPort[]? ports;
         try
         {
-            ProbeStartup().CheckStartup();
+            ProbeStartup(out ports).CheckStartup();
             backend = new();
         }
         catch { lease.Dispose(); throw; }
         return await StartCoreAsync(backend, lease, ssid, passphrase, limit, cancellationToken,
-            () => DirectAddresses() is [var address] ? address : null).ConfigureAwait(false);
+            () => DirectPort.HostHint(WindowsWlan.Read(), ports)).ConfigureAwait(false);
     }
 
     internal static async Task<ManagedHotspot> StartCoreAsync(IPublisherBackend backend, IDisposable lease,

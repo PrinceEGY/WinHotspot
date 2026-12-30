@@ -4,6 +4,7 @@
 
 - Replace pending releases atomically with `ReschedulePolicy` or `reschedule`. Read current policy details with `LookupClient` or `lookup`.
 - Wait for managed changes over the serialized CLI using `wait`. Cooldown expiry now wakes managed waiters.
+- Detect Direct ports by WLAN role.
 
 ## 0.1.0
 
